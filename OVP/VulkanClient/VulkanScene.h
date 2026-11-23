@@ -85,7 +85,7 @@ struct TileKey {
 };
 
 struct TerrainMesh {
-    VECTOR3 origin{}; // Earth-fixed centre. Vertices are relative to this point.
+    VECTOR3 origin{}; // body-fixed centre. Vertices are relative to this point.
     TextureData texture;
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
@@ -110,11 +110,11 @@ public:
     void RemoveBase(unsigned index) noexcept;
     void UpdateDisplay(OBJHANDLE, unsigned slot, const TextureData&);
     void SetShipPose(OBJHANDLE, const std::vector<Vertex>&);
-    void StageTile(const TileKey&, const TerrainMesh&);
-    void SelectTiles(const std::set<TileKey>& visible, const std::set<TileKey>& pending);
+    void StageTile(OBJHANDLE body, const TileKey&, const TerrainMesh&);
+    void SelectTiles(OBJHANDLE body, const std::set<TileKey>& visible, const std::set<TileKey>& pending);
     void SetShadow(OBJHANDLE, const std::vector<Vertex>&);
     void RemoveShip(OBJHANDLE) noexcept;
-    bool Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const EarthView& earth,
+    bool Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view, const std::vector<BodyView>& distant = {},
         const std::filesystem::path& sample = {});
     void InitGui();
     void NewGuiFrame();
@@ -189,7 +189,7 @@ private:
         bool mapValid = false, sunlit = false;
     };
     void PrepareBaseShadow(SDL_GPUCommandBuffer*, Base&, const SceneUniform&);
-    void DrawGroundShadows(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, SceneUniform, const EarthView&);
+    void DrawGroundShadows(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, SceneUniform, const BodyView&);
     struct GroundTile {
         VECTOR3 origin{};
         SceneUniform uniform{};
@@ -242,7 +242,8 @@ private:
     bool mapUpdated_ = false;
     bool trace_ = false;
     FrameTimings timings_;
-    std::map<TileKey, GroundTile> tiles_;
+    std::map<OBJHANDLE, std::map<TileKey, GroundTile>> terrainTiles_;
+    void DrawTerrain(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, const BodyView&);
     unsigned width_ = 0;
     unsigned height_ = 0;
     bool claimed_ = false;

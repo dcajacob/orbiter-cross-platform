@@ -309,29 +309,85 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
     }
 }
 
-void OrbiterScene::OpenWorld(std::filesystem::path archive)
+void OrbiterScene::OpenWorld(const SurfaceArchive& archive)
 {
     CloseWorld();
-    VECTOR3 camera;
-    oapiCameraGlobalPos(&camera);
-    terrain_.Open(archive, camera);
-    char earthName[] = "Earth";
-    const auto earth = oapiGetGbodyByName(earthName);
-    const auto count = oapiGetBaseCount(earth);
+    for (unsigned i = 0; i < oapiGetGbodyCount(); ++i) {
+        auto body = oapiGetGbodyByIndex(i);
+        if (oapiGetObjectType(body) != OBJTP_PLANET) continue;
+        char name[256]{};
+        oapiGetObjectName(body, name, sizeof(name));
+        auto path = archive(name);
+        if (std::filesystem::is_regular_file(path))
+            bodies_.push_back({body, name, path, oapiGetSize(body), nullptr});
+    }
+    if (bodies_.empty()) throw std::runtime_error("No planetary surface archives available");
+    worldOpen_ = true;
+}
+
+void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned height)
+{
+    SurfaceBody* local = nullptr;
+    double closest = std::numeric_limits<double>::max();
+    distant_.clear();
+    const double focal = 0.5 * height / std::tan(oapiCameraAperture());
+    for (auto& body : bodies_) {
+        VECTOR3 pos;
+        oapiGetGlobalPos(body.handle, &pos);
+        const auto offset = Subtract(camera, pos);
+        const double range = std::sqrt(Dot(offset, offset));
+        if (range - body.radius < closest) {
+            closest = range - body.radius;
+            local = &body;
+        }
+        // Keep a resolved disc until it falls below three quarters of a pixel.
+        body.resolved = 2.0 * focal * body.radius >= range * (body.resolved ? 0.75 : 1.0);
+    }
+    const bool switched = activeBody_ != local->handle;
+    for (auto& body : bodies_) {
+        if (!body.resolved && &body != local) {
+            if (body.tiles) {
+                scene_.SelectTiles(body.handle, {}, {});
+                body.tiles.reset();
+            }
+            continue;
+        }
+        if (!body.tiles) {
+            body.tiles = std::make_unique<RunwayTerrain>();
+            body.tiles->Open(body.handle, body.name, body.archive, camera);
+        }
+        if (&body != local) {
+            auto view = body.tiles->View(width, height);
+            body.tiles->Update(view, height, scene_);
+            distant_.push_back(view);
+        }
+    }
+    if (switched) {
+        activeBody_ = local->handle;
+        for (auto& base : bases_) if (base.loaded) scene_.RemoveBase(base.index);
+        bases_.clear();
+        terrain_ = local->tiles.get();
+        LoadBaseList(local->handle);
+        SceneLog("Vulkan surface reference: " + local->name);
+    }
+}
+
+void OrbiterScene::LoadBaseList(OBJHANDLE body)
+{
+    const auto count = oapiGetBaseCount(body);
     for (unsigned i = 0; i < count; ++i) {
-        const auto base = oapiGetBaseByIndex(earth, i);
+        const auto base = oapiGetBaseByIndex(body, i);
         double lng, lat;
 #ifdef _WIN32
         oapiGetBaseEquPos(base, &lng, &lat, nullptr);
 #else
         static_cast<const Base*>(base)->EquPos(lng, lat);
 #endif
-        bases_.push_back({i, base, terrain_.BasePosition(lng, lat), lng, lat});
+        bases_.push_back({i, base, terrain_->BasePosition(lng, lat), lng, lat});
     }
-    worldOpen_ = true;
 }
 
-void OrbiterScene::LoadBase(const EarthBase& base, const SceneFrame& frame)
+void OrbiterScene::LoadBase(const SurfaceBase& base, const SceneFrame& frame)
 {
     const auto geometry = baseMeshes_(base.handle);
     SceneMesh mesh;
@@ -348,11 +404,11 @@ void OrbiterScene::LoadBase(const EarthBase& base, const SceneFrame& frame)
     for (unsigned i = 0; i < geometry.buildingCount; ++i)
         AppendMesh(geometry.buildings[i], mesh, groups, textures);
     // Place Orbiter's already elevated and rotated structures in the same
-    // Earth-fixed tangent frame as the tile vertices. Do this once per region.
+    // body-fixed tangent frame as the tile vertices. Do this once per region.
     for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
         auto& v = mesh.vertices[i];
         auto pos = frame.ToGlobal({v.position[0], v.position[1], v.position[2]});
-        if (i < tileVertices) pos = terrain_.DrapeSurfaceTile(pos);
+        if (i < tileVertices) pos = terrain_->DrapeSurfaceTile(pos);
         const auto normal = frame.Rotate({v.normal[0], v.normal[1], v.normal[2]});
         for (unsigned axis = 0; axis < 3; ++axis) {
             v.position[axis] = float(pos.data[axis]);
@@ -380,7 +436,7 @@ bool OrbiterScene::UpdateBases(const VECTOR3& eye)
         const bool nearby = Dot(delta, delta) < range * range;
         if (nearby == base.loaded) continue;
         if (nearby) {
-            LoadBase(base, terrain_.BaseFrame(base.longitude, base.latitude));
+            LoadBase(base, terrain_->BaseFrame(base.longitude, base.latitude));
             uploaded = true;
         } else {
             scene_.RemoveBase(base.index);
@@ -640,16 +696,19 @@ void OrbiterScene::CloseWorld() noexcept
     draws_.clear();
     lastCapture_ = -1;
     scene_.ClearMesh();
-    terrain_.Close();
+    activeBody_ = nullptr;
+    terrain_ = nullptr;
+    bodies_.clear();
+    distant_.clear();
 }
 
 OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera, const SceneFrame& groundFrame,
-    const EarthView& earth, unsigned height, bool vesselShadows, bool refreshShadow, bool terrainRecentered,
+    const BodyView& view, unsigned height, bool vesselShadows, bool refreshShadow, bool terrainRecentered,
     const std::vector<CockpitDisplay>& displays)
 {
     const auto simTime = oapiGetSimTime();
     const auto sun = SunPosition();
-    const double focal = 0.5 * height * earth.vertical;
+    const double focal = 0.5 * height * view.vertical;
     draws_.clear();
     VesselUpdate update;
     for (auto& entry : vessels_) entry.second.retained = false;
@@ -698,7 +757,7 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
             }
             visual.shadowTime.reset();
         } else if (visual.shadowTime != simTime || changed || refreshShadow) {
-            terrain_.ProjectShadow(groundFrame, frame, visual.pose.Vertices(), visual.shadow);
+            terrain_->ProjectShadow(groundFrame, frame, visual.pose.Vertices(), visual.shadow);
             scene_.SetShadow(handle, visual.shadow);
             visual.shadowTime = simTime;
         }
@@ -706,9 +765,9 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         // Sphere against the four side planes and the eye. Orbiter's clip radius
         // includes parts extending beyond the nominal size, such as solar panels.
         if ((handle != focus_ || !oapiCameraInternal() || pilotView) && eye.z + radius > 0 &&
-            std::abs(eye.x * earth.horizontal) <= eye.z + radius * std::hypot(1.0, earth.horizontal) &&
-            std::abs(eye.y * earth.vertical) <= eye.z + radius * std::hypot(1.0, earth.vertical)) {
-            draws_.push_back({handle, MakeUniform(frame, camera, sun, earth.horizontal, earth.vertical)});
+            std::abs(eye.x * view.horizontal) <= eye.z + radius * std::hypot(1.0, view.horizontal) &&
+            std::abs(eye.y * view.vertical) <= eye.z + radius * std::hypot(1.0, view.vertical)) {
+            draws_.push_back({handle, MakeUniform(frame, camera, sun, view.horizontal, view.vertical)});
         }
         if (handle == focus_) {
             const auto altitude = vessel->GetAltitude(ALTMODE_GROUND);
@@ -759,22 +818,23 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
     oapiCameraRotationMatrix(&rotation);
     camera.axes = Axes(rotation);
     Uint64 reanchorTime = 0;
-    if (terrain_.NeedsReanchor(camera.origin)) {
+    SelectBodies(camera.origin, width, height);
+    if (terrain_->NeedsReanchor(camera.origin)) {
         const auto beforeReanchor = SDL_GetTicksNS();
-        terrain_.Reanchor(camera.origin);
+        terrain_->Reanchor(camera.origin);
         for (auto& base : bases_) {
             if (base.loaded) scene_.RemoveBase(base.index);
-            base.position = terrain_.BasePosition(base.longitude, base.latitude);
+            base.position = terrain_->BasePosition(base.longitude, base.latitude);
             base.loaded = false;
         }
         reanchorTime = SDL_GetTicksNS() - beforeReanchor;
     }
-    const auto groundFrame = terrain_.Frame();
+    const auto groundFrame = terrain_->Frame();
     const auto beforeTerrain = SDL_GetTicksNS();
-    const auto earth = terrain_.View(width, height);
-    const auto tiles = terrain_.Update(earth, height, scene_);
+    const auto view = terrain_->View(width, height);
+    const auto tiles = terrain_->Update(view, height, scene_);
     const auto terrainTime = SDL_GetTicksNS() - beforeTerrain;
-    const auto vessels = UpdateVessels(camera, groundFrame, earth, height, vesselShadows, tiles.switched || reanchorTime, tiles.recentered, displays);
+    const auto vessels = UpdateVessels(camera, groundFrame, view, height, vesselShadows, tiles.switched || reanchorTime, tiles.recentered, displays);
     const auto beforeBases = SDL_GetTicksNS();
     const auto baseUploadTime = UpdateBases(groundFrame.ToLocal(camera.origin)) ? SDL_GetTicksNS() - beforeBases : 0;
     std::filesystem::path samplePath;
@@ -788,7 +848,7 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
         }
     }
     const bool presented = scene_.Present(draws_,
-        MakeUniform(groundFrame, camera, SunPosition(), earth.horizontal, earth.vertical), earth, samplePath);
+        MakeUniform(groundFrame, camera, SunPosition(), view.horizontal, view.vertical), view, distant_, samplePath);
     if (frameTrace_.is_open()) {
         const auto milliseconds = [](Uint64 time) { return double(time) / 1000000; };
         const auto& timing = scene_.Timings();
@@ -797,10 +857,10 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
                     << ',' << tiles.staged << ',' << tiles.imagery << ',' << tiles.switched << ',' << vessels.poseUploaded
                     << ',' << vessels.shadowDrawn << ',' << milliseconds(baseUploadTime) << ',' << scene_.ShadowMapUpdated()
                     << ',' << milliseconds(timing.acquireNS) << ',' << milliseconds(reanchorTime)
-                    << ',' << tiles.recentered << ',' << terrain_.VisibleCount() << ',' << terrain_.DetailCount()
+                    << ',' << tiles.recentered << ',' << terrain_->VisibleCount() << ',' << terrain_->DetailCount()
                     << ',' << milliseconds(timing.fenceNS) << ',' << milliseconds(timing.acquireNS - timing.fenceNS)
                     << ',' << milliseconds(timing.encodeNS) << ',' << milliseconds(timing.submitNS)
-                    << ',' << timing.terrainDraws << ',' << earth.altitude << ',' << terrain_.LeafArea()
+                    << ',' << timing.terrainDraws << ',' << view.altitude << ',' << terrain_->LeafArea()
                     << ',' << draws_.size() << ",\"";
         if (focus) {
             for (const char* c = oapiGetVesselInterface(focus)->GetName(); *c; ++c) {

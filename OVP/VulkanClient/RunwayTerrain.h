@@ -24,12 +24,12 @@ class RunwayTerrain {
 public:
     RunwayTerrain();
     ~RunwayTerrain();
-    void Open(const std::filesystem::path& archive, const VECTOR3& origin);
+    void Open(OBJHANDLE body, const std::string& name, const std::filesystem::path& archive, const VECTOR3& origin);
     void Reanchor(const VECTOR3& origin);
     void Close();
     bool NeedsReanchor(const VECTOR3& position) const;
-    TerrainUpdate Update(const EarthView& view, unsigned height, Scene&);
-    EarthView View(unsigned width, unsigned height) const;
+    TerrainUpdate Update(const BodyView& view, unsigned height, Scene&);
+    BodyView View(unsigned width, unsigned height) const;
     size_t VisibleCount() const { return visible_.size(); }
     size_t DetailCount() const;
     double LeafArea() const;
@@ -69,7 +69,8 @@ private:
     void CollectVisible(const TileKey&, std::set<TileKey>&) const;
     void RetainTiles(Scene&);
     const Tile* FindTile(double lng, double lat) const;
-    OBJHANDLE earth_ = nullptr;
+    std::string bodyName_;
+    OBJHANDLE body_ = nullptr;
     SceneFrame local_{};
     double longitude_ = 0, latitude_ = 0, radius_ = 0, altitude_ = 0;
     TileKey requested_{0, 0, 0};

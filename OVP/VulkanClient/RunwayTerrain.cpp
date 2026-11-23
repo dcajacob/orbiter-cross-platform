@@ -90,12 +90,12 @@ TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, c
         return {DecodeDds(std::vector<std::uint8_t>(raw, raw + size), label),
             float(key.column % stride) / stride, float(key.row % stride) / stride, 1.0f / stride};
     }
-    throw std::runtime_error("Stock Earth surface tile has no usable ancestor");
+    throw std::runtime_error("Surface tile has no usable ancestor in " + filename.string());
 }
 
 } // namespace
 
-// The worker owns its archive cursor. Jobs contain Earth-fixed geometry and
+// The worker owns its archive cursor. Jobs contain body-fixed geometry and
 // sampled elevations, so no SDK or GPU calls cross threads.
 class RunwayTerrain::Loader {
 public:
@@ -192,14 +192,13 @@ RunwayTerrain::~RunwayTerrain()
     Close();
 }
 
-void RunwayTerrain::Open(const std::filesystem::path& filename, const VECTOR3& origin)
+void RunwayTerrain::Open(OBJHANDLE body, const std::string& name, const std::filesystem::path& filename, const VECTOR3& origin)
 {
     Close();
-    char name[] = "Earth";
-    earth_ = oapiGetGbodyByName(name);
-    if (!earth_) throw std::runtime_error("Stock Runway 33 terrain requires Earth");
+    body_ = body;
+    bodyName_ = name;
     filename_ = filename;
-    if (const char* path = SDL_getenv("ORBITER_VULKAN_KENNEDY_IMAGERY"); path && *path) {
+    if (const char* path = SDL_getenv("ORBITER_VULKAN_KENNEDY_IMAGERY"); name == "Earth" && path && *path) {
         imagery_ = std::filesystem::path(path);
         if (!std::filesystem::is_directory(imagery_))
             throw std::runtime_error("Kennedy imagery directory does not exist: " + imagery_.string());
@@ -213,9 +212,9 @@ void RunwayTerrain::Open(const std::filesystem::path& filename, const VECTOR3& o
 void RunwayTerrain::Reanchor(const VECTOR3& origin)
 {
     double distance;
-    oapiGlobalToEqu(earth_, origin, &longitude_, &latitude_, &distance);
-    radius_ = oapiGetSize(earth_);
-    altitude_ = oapiSurfaceElevationEx(earth_, longitude_, latitude_, 0, elevationCache_);
+    oapiGlobalToEqu(body_, origin, &longitude_, &latitude_, &distance);
+    radius_ = oapiGetSize(body_);
+    altitude_ = oapiSurfaceElevationEx(body_, longitude_, latitude_, 0, elevationCache_);
     const auto slat = std::sin(latitude_);
     const auto clat = std::cos(latitude_);
     const auto slng = std::sin(longitude_);
@@ -228,7 +227,7 @@ bool RunwayTerrain::NeedsReanchor(const VECTOR3& position) const
 {
     // Keep the regional meshes in a well-conditioned float coordinate frame
     // during long flights and camera jumps, including across the antimeridian.
-    const auto radial = ObjectFrame(earth_).ToLocal(position);
+    const auto radial = ObjectFrame(body_).ToLocal(position);
     constexpr double cosTwoDegrees = 0.9993908270190958;
     return Dot(radial, local_.axes[1]) < cosTwoDegrees * std::sqrt(Dot(radial, radial));
 }
@@ -247,12 +246,12 @@ void RunwayTerrain::Close()
     selectedAltitude_ = -1;
     if (elevationCache_) ReleaseTileCache(elevationCache_);
     elevationCache_ = nullptr;
-    earth_ = nullptr;
+    body_ = nullptr;
 }
 
 void RunwayTerrain::RetainTiles(Scene& scene)
 {
-    scene.SelectTiles(visible_, wanted_);
+    scene.SelectTiles(body_, visible_, wanted_);
     for (auto it = tiles_.begin(); it != tiles_.end();) {
         if (visible_.count(it->first) || wanted_.count(it->first)) ++it;
         else it = tiles_.erase(it);
@@ -271,12 +270,13 @@ void RunwayTerrain::CollectVisible(const TileKey& key, std::set<TileKey>& select
     for (const auto& child : children) CollectVisible(child, selected);
 }
 
-TerrainUpdate RunwayTerrain::Update(const EarthView& view, unsigned height, Scene& scene)
+TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene& scene)
 {
     const auto& eye = view.camera.origin;
     const double longitude = std::atan2(eye.z, eye.x);
     const double latitude = std::atan2(eye.y, std::hypot(eye.x, eye.z));
-    const double altitude = std::max(1.0, view.altitude);
+    // LOD depends on clearance. Brighton Beach lies below the lunar datum.
+    const double altitude = std::max(1.0, view.altitude - altitude_);
     const double focal = height * 0.5 * view.vertical;
     // Quantize motion only for selection. Rendering always uses the exact eye.
     const int tracking = std::clamp(int(std::ceil(std::log2(radius_ * pi * focal /
@@ -287,7 +287,7 @@ TerrainUpdate RunwayTerrain::Update(const EarthView& view, unsigned height, Scen
         std::abs(altitude - selectedAltitude_) > 0.1 * std::max(20.0, selectedAltitude_) ||
         std::abs(focal - selectedFocal_) > 0.05 * selectedFocal_;
     const auto publish = [&](Prepared tile) {
-        scene.StageTile(tile.key, tile.mesh);
+        scene.StageTile(body_, tile.key, tile.mesh);
         result.imagery += tile.tile.regionalImagery;
         tiles_.emplace(tile.key, std::move(tile.tile));
         ++result.staged;
@@ -370,7 +370,7 @@ TerrainUpdate RunwayTerrain::Update(const EarthView& view, unsigned height, Scen
     }
     if (result.recentered) {
         std::ostringstream message;
-        message << "Vulkan Earth tiles: center " << center.level << '/' << center.row << '/' << center.column
+        message << "Vulkan " << bodyName_ << " tiles: center " << center.level << '/' << center.row << '/' << center.column
                 << ", " << visible_.size() << " visible, "
                 << std::count_if(wanted_.begin(), wanted_.end(), [&](const TileKey& key) { return !tiles_.count(key); })
                 << " waiting";
@@ -404,7 +404,7 @@ void RunwayTerrain::SampleRow(Job& job)
     const int level = job.key.level == detailLevel ? 0 : job.key.level + 3;
     for (int column = 0; column <= steps; ++column) {
         const double lng = std::remainder(job.west + double(column) / steps * job.angle, 2 * pi);
-        job.elevations.push_back(oapiSurfaceElevationEx(earth_, lng, lat, level, elevationCache_));
+        job.elevations.push_back(oapiSurfaceElevationEx(body_, lng, lat, level, elevationCache_));
     }
 }
 
@@ -511,7 +511,7 @@ void RunwayTerrain::ProjectShadow(const SceneFrame& ground, const SceneFrame& sh
     projected.clear();
     const auto origin = ground.ToLocal(ship.origin);
     // The terrain origin can be hundreds of kilometres behind a low-flying vessel.
-    // Cull by height above Earth's reference sphere, independently of reanchoring.
+    // Cull by height above the body's reference sphere, independently of reanchoring.
     const auto radial = local_.ToGlobal(origin);
     const double limit = radius_ + 100000.0;
     if (Dot(radial, radial) > limit * limit || Dot(radial, local_.axes[1]) <= 0) return;
@@ -554,11 +554,11 @@ void RunwayTerrain::ProjectShadow(const SceneFrame& ground, const SceneFrame& sh
 
 VECTOR3 RunwayTerrain::DrapeSurfaceTile(const VECTOR3& local) const
 {
-    // Orbiter exports legacy tile meshes on a sphere, without Earth elevation.
+    // Orbiter exports legacy tile meshes on a sphere, without surface elevation.
     const auto point = local_.ToGlobal(local);
     const double lng = std::atan2(point.z, point.x);
     const double lat = std::atan2(point.y, std::hypot(point.x, point.z));
-    const double elevation = oapiSurfaceElevationEx(earth_, lng, lat, 0, elevationCache_);
+    const double elevation = oapiSurfaceElevationEx(body_, lng, lat, 0, elevationCache_);
     return local_.ToLocal(Scale(point, (radius_ + elevation) / std::sqrt(Dot(point, point))));
 }
 
@@ -575,7 +575,7 @@ SceneFrame RunwayTerrain::BaseFrame(double lng, double lat) const
     // location so the very first paused frame also has a valid base pose.
     const std::array<VECTOR3, 3> axes = {{{clng*slat, -clat, slng*slat},
         {clng*clat, slat, slng*clat}, {-slng, 0, clng}}};
-    const double elevation = oapiSurfaceElevationEx(earth_, lng, lat, 0, elevationCache_);
+    const double elevation = oapiSurfaceElevationEx(body_, lng, lat, 0, elevationCache_);
     SceneFrame result;
     result.origin = local_.ToLocal(Scale(axes[1], radius_ + elevation));
     for (unsigned i = 0; i < 3; ++i)
@@ -596,19 +596,21 @@ size_t RunwayTerrain::DetailCount() const
     return std::count_if(visible_.begin(), visible_.end(), [](const TileKey& key) { return key.level == detailLevel; });
 }
 
-EarthView RunwayTerrain::View(unsigned width, unsigned height) const
+BodyView RunwayTerrain::View(unsigned width, unsigned height) const
 {
-    const auto earth = ObjectFrame(earth_);
+    const auto body = ObjectFrame(body_);
     VECTOR3 camera;
     MATRIX3 rotation;
     oapiCameraGlobalPos(&camera);
     oapiCameraRotationMatrix(&rotation);
-    EarthView view;
-    view.camera.origin = earth.ToLocal(camera);
+    BodyView view;
+    view.body = body_;
+    view.atmosphere = oapiPlanetHasAtmosphere(body_);
+    view.camera.origin = body.ToLocal(camera);
     const auto axes = Axes(rotation);
-    for (int i = 0; i < 3; ++i) view.camera.axes[i] = DirectionIn(earth, axes[i]);
+    for (int i = 0; i < 3; ++i) view.camera.axes[i] = DirectionIn(body, axes[i]);
     view.ground = local_;
-    const auto sun = earth.ToLocal(SunPosition());
+    const auto sun = body.ToLocal(SunPosition());
     view.sun = Scale(sun, 1.0 / std::sqrt(Dot(sun, sun)));
     view.radius = radius_;
     view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - radius_;
@@ -619,9 +621,9 @@ EarthView RunwayTerrain::View(unsigned width, unsigned height) const
 
 SceneFrame RunwayTerrain::Frame() const
 {
-    const auto earth = ObjectFrame(earth_);
-    return {earth.ToGlobal(local_.origin),
-        {earth.Rotate(local_.axes[0]), earth.Rotate(local_.axes[1]), earth.Rotate(local_.axes[2])}};
+    const auto body = ObjectFrame(body_);
+    return {body.ToGlobal(local_.origin),
+        {body.Rotate(local_.axes[0]), body.Rotate(local_.axes[1]), body.Rotate(local_.axes[2])}};
 }
 
 } // namespace orbiter::vulkan

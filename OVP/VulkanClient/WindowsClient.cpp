@@ -78,10 +78,10 @@ public:
         scene_.BeginPanelFrame();
         if (!loaded_ && !failed_) {
             try {
-                char path[MAX_PATH] = {};
-                if (!PlanetTexturePath("Earth", path))
-                    throw std::runtime_error("Cannot locate the stock Earth texture directory");
-                scene_.OpenWorld(std::filesystem::path(path) / "Archive" / "Surf.tree");
+                scene_.OpenWorld([&](const char* name) {
+                    char path[MAX_PATH] = {};
+                    return PlanetTexturePath(name, path) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
+                });
                 if (const char* capture = SDL_getenv("ORBITER_VULKAN_CAPTURE_FRAME"); capture && *capture)
                     scene_.CaptureFrame(capture);
                 loaded_ = true;

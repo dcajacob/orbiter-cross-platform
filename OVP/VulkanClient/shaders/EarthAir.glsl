@@ -6,6 +6,7 @@ layout(set=3,binding=0,std140) uniform Atmosphere {
     vec4 right, up, forward;
 } air;
 vec3 aerialColor(vec3 ray, float distanceKm, vec3 background) {
+    if (air.sunlight.w == 0.0) return background;
     vec3 eye = air.eyeRadius.xyz;
     float radius = air.eyeRadius.w;
     float b = dot(eye, ray);

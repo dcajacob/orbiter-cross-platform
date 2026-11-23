@@ -180,10 +180,10 @@ public:
     {
         scene_.BeginPanelFrame();
         if (!loaded_) {
-            char path[4096] = {};
-            if (!RenderTexturePath("Earth", path, true))
-                throw std::runtime_error("Cannot locate the stock Earth texture directory");
-            scene_.OpenWorld(std::filesystem::path(path) / "Archive" / "Surf.tree");
+            scene_.OpenWorld([&](const char* name) {
+                char path[4096] = {};
+                return RenderTexturePath(name, path, true) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
+            });
             loaded_ = true;
         }
     }

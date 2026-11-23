@@ -624,9 +624,9 @@ void Scene::Release(GroundTile& tile) noexcept
     if (tile.texture) SDL_ReleaseGPUTexture(device_, tile.texture);
 }
 
-void Scene::StageTile(const TileKey& key, const TerrainMesh& mesh)
+void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& mesh)
 {
-    auto& tile = tiles_.try_emplace(key).first->second;
+    auto& tile = terrainTiles_[body].try_emplace(key).first->second;
     tile.origin = mesh.origin;
     tile.vertices = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, mesh.vertices.data(),
         mesh.vertices.size() * sizeof(Vertex));
@@ -637,8 +637,9 @@ void Scene::StageTile(const TileKey& key, const TerrainMesh& mesh)
     for (const auto& vertex : mesh.vertices) tile.bounds.Include(vertex);
 }
 
-void Scene::SelectTiles(const std::set<TileKey>& visible, const std::set<TileKey>& pending)
+void Scene::SelectTiles(OBJHANDLE body, const std::set<TileKey>& visible, const std::set<TileKey>& pending)
 {
+    auto& tiles_ = terrainTiles_[body];
     for (auto it = tiles_.begin(); it != tiles_.end();) {
         it->second.visible = visible.count(it->first) != 0;
         if (it->second.visible || pending.count(it->first)) ++it;
@@ -738,7 +739,7 @@ void Scene::DrawTile(SDL_GPURenderPass* pass, const GroundTile& tile)
     SDL_DrawGPUIndexedPrimitives(pass, tile.indexCount, 1, 0, 0, 0);
 }
 
-void Scene::DrawGroundShadows(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, SceneUniform ground, const EarthView& earth)
+void Scene::DrawGroundShadows(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, SceneUniform ground, const BodyView& view)
 {
     SDL_SetGPUStencilReference(pass, 2);
     for (const auto& entry : bases_) {
@@ -750,14 +751,14 @@ void Scene::DrawGroundShadows(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* com
         const SDL_GPUTextureSamplerBinding map{caster.shadowMap, shadowSampler_};
         SDL_BindGPUGraphicsPipeline(pass, groundShadow_);
         SDL_BindGPUFragmentSamplers(pass, 1, &map, 1);
-        for (const auto& tile : tiles_) {
+        for (const auto& tile : terrainTiles_.at(view.body)) {
             const auto& patch = tile.second;
             if (!patch.inView) continue;
             auto uniform = patch.uniform;
-            const auto offset = earth.ground.ToLocal(patch.origin);
+            const auto offset = view.ground.ToLocal(patch.origin);
             for (int row = 0; row < 4; ++row) {
                 const auto& m = ground.shadowTransform;
-                const auto axis = earth.ground.Rotate({m[row], m[4+row], m[8+row]});
+                const auto axis = view.ground.Rotate({m[row], m[4+row], m[8+row]});
                 uniform.shadowTransform[row] = float(axis.x);
                 uniform.shadowTransform[4+row] = float(axis.y);
                 uniform.shadowTransform[8+row] = float(axis.z);
@@ -810,7 +811,59 @@ void Scene::ShutdownGui()
 }
 #endif
 
-bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const EarthView& earth, const std::filesystem::path& sample)
+namespace {
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4]; };
+AirUniform Atmosphere(const BodyView& view)
+{
+    AirUniform air{};
+    for (int i = 0; i < 3; ++i) {
+        air.eye[i] = float(view.camera.origin.data[i] * 0.001);
+        air.sun[i] = float(view.sun.data[i]);
+        air.right[i] = float(view.camera.axes[0].data[i] / view.horizontal);
+        air.up[i] = float(view.camera.axes[1].data[i] / view.vertical);
+        air.forward[i] = float(view.camera.axes[2].data[i]);
+    }
+    air.eye[3] = float(view.radius * 0.001);
+    air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
+    return air;
+}
+} // namespace
+
+void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, const BodyView& view)
+{
+    SDL_BindGPUGraphicsPipeline(pass, terrain_);
+    // The view translation is evaluated in double before the GPU sees it.
+    // Neighbouring patches meet in body-fixed coordinates at every altitude.
+    SceneUniform bodyProjection{};
+    for (int i = 0; i < 3; ++i) {
+        bodyProjection.projection[4*i] = float(view.horizontal * view.camera.axes[0].data[i]);
+        bodyProjection.projection[4*i+1] = float(view.vertical * view.camera.axes[1].data[i]);
+        bodyProjection.projection[4*i+3] = float(view.camera.axes[2].data[i]);
+        bodyProjection.light[i] = float(view.sun.data[i]);
+    }
+    bodyProjection.projection[14] = 0.1f;
+    bodyProjection.light[3] = view.atmosphere ? 0.0f : 1.0f;
+    const auto air = Atmosphere(view);
+    SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
+    for (auto& [key, tile] : terrainTiles_[view.body]) {
+        tile.inView = false;
+        if (!tile.visible) continue;
+        auto& u = tile.uniform;
+        u = bodyProjection;
+        const auto offset = Subtract(tile.origin, view.camera.origin);
+        u.projection[12] = float(view.horizontal * Dot(offset, view.camera.axes[0]));
+        u.projection[13] = float(view.vertical * Dot(offset, view.camera.axes[1]));
+        u.projection[15] = float(Dot(offset, view.camera.axes[2]));
+        for (int i = 0; i < 3; ++i) u.eye[i] = -float(offset.data[i]);
+        tile.inView = tile.bounds.InView(CameraPlanes(u));
+        if (!tile.inView) continue;
+        SDL_PushGPUVertexUniformData(commands, 0, &u, sizeof(u));
+        DrawTile(pass, tile);
+        ++timings_.terrainDraws;
+    }
+}
+
+bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view, const std::vector<BodyView>& distant, const std::filesystem::path& sample)
 {
     timings_ = {};
     mapUpdated_ = false;
@@ -882,57 +935,23 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    for (auto& entry : bases_) PrepareBaseShadow(commands, entry.second, ground);
+    auto surface = ground;
+    surface.light[3] = view.atmosphere ? 0.0f : 1.0f;
+    for (auto& entry : bases_) PrepareBaseShadow(commands, entry.second, surface);
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
-    SDL_BindGPUGraphicsPipeline(pass, terrain_);
-    // The view translation is evaluated in double before the GPU sees it.
-    // Neighbouring patches meet in Earth-fixed coordinates at every altitude.
-    SceneUniform earthFrame{};
-    for (int i = 0; i < 3; ++i) {
-        earthFrame.projection[4*i] = float(earth.horizontal * earth.camera.axes[0].data[i]);
-        earthFrame.projection[4*i+1] = float(earth.vertical * earth.camera.axes[1].data[i]);
-        earthFrame.projection[4*i+3] = float(earth.camera.axes[2].data[i]);
-        earthFrame.light[i] = float(earth.sun.data[i]);
-    }
-    earthFrame.projection[14] = 0.1f;
-    struct AirUniform {
-        float eye[4], sun[4], right[4], up[4], forward[4];
-    } air{};
-    for (int i = 0; i < 3; ++i) {
-        air.eye[i] = float(earth.camera.origin.data[i] * 0.001);
-        air.sun[i] = float(earth.sun.data[i]);
-        air.right[i] = float(earth.camera.axes[0].data[i] / earth.horizontal);
-        air.up[i] = float(earth.camera.axes[1].data[i] / earth.vertical);
-        air.forward[i] = float(earth.camera.axes[2].data[i]);
-    }
-    air.eye[3] = float(earth.radius * 0.001);
-    SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
-    for (auto& [key, tile] : tiles_) {
-        tile.inView = false;
-        if (!tile.visible) continue;
-        auto& u = tile.uniform;
-        u = earthFrame;
-        const auto offset = Subtract(tile.origin, earth.camera.origin);
-        u.projection[12] = float(earth.horizontal * Dot(offset, earth.camera.axes[0]));
-        u.projection[13] = float(earth.vertical * Dot(offset, earth.camera.axes[1]));
-        u.projection[15] = float(Dot(offset, earth.camera.axes[2]));
-        for (int i = 0; i < 3; ++i) u.eye[i] = -float(offset.data[i]);
-        tile.inView = tile.bounds.InView(CameraPlanes(u));
-        if (!tile.inView) continue;
-        SDL_PushGPUVertexUniformData(commands, 0, &u, sizeof(u));
-        DrawTile(pass, tile);
-        ++timings_.terrainDraws;
-    }
+    for (const auto& body : distant) DrawTerrain(pass, commands, body);
+    if (view.body) DrawTerrain(pass, commands, view);
+    const auto air = Atmosphere(view);
     SDL_BindGPUGraphicsPipeline(pass, pavement_);
-    SDL_PushGPUVertexUniformData(commands, 0, &ground, sizeof(ground));
+    SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
     for (auto kind : {DrawPass::BaseTile, DrawPass::Pavement}) {
         for (const auto& entry : bases_) DrawMesh(pass, commands, entry.second.mesh, kind);
     }
-    DrawGroundShadows(pass, commands, ground, earth);
+    DrawGroundShadows(pass, commands, surface, view);
     for (const auto& entry : ships_) {
         const auto& ship = entry.second;
         if (!ship.showShadow) continue;
-        SDL_PushGPUVertexUniformData(commands, 0, &ground, sizeof(ground));
+        SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
         SDL_BindGPUGraphicsPipeline(pass, shadow_);
         SDL_SetGPUStencilReference(pass, 1);
         const SDL_GPUBufferBinding vertex{ship.shadowVertices, 0};
@@ -948,7 +967,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     }
     for (auto kind : {DrawPass::Opaque, DrawPass::Translucent}) {
         SDL_BindGPUGraphicsPipeline(pass, kind == DrawPass::Opaque ? opaque_ : translucent_);
-        SDL_PushGPUVertexUniformData(commands, 0, &ground, sizeof(ground));
+        SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
         for (const auto& entry : bases_) DrawMesh(pass, commands, entry.second.mesh, kind);
         for (const auto& draw : ships) {
             SDL_PushGPUVertexUniformData(commands, 0, &draw.uniform, sizeof(draw.uniform));
@@ -1042,8 +1061,9 @@ void Scene::ClearMesh() noexcept
 
 void Scene::ClearGround() noexcept
 {
-    for (auto& entry : tiles_) Release(entry.second);
-    tiles_.clear();
+    for (auto& body : terrainTiles_)
+        for (auto& entry : body.second) Release(entry.second);
+    terrainTiles_.clear();
     while (!bases_.empty()) RemoveBase(bases_.begin()->first);
 }
 

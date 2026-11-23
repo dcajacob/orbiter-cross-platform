@@ -98,3 +98,5 @@ install(FILES Cockpit/dg_flightdeck.dds Cockpit/dg_flightdeck_surface.dds
 install(FILES ISSManualDock.scn DESTINATION Scenarios/Vulkan COMPONENT DeltaGliderCockpit)
 install(FILES AtlantisGrapple.scn AtlantisRMS.scn DESTINATION Scenarios/Vulkan COMPONENT AtlantisGrapple)
 install(FILES AtlantisGrapple.lua DESTINATION Script COMPONENT AtlantisGrapple)
+install(FILES BrightonHover.scn DESTINATION Scenarios/Vulkan COMPONENT BrightonBeach)
+install(FILES BrightonHover.lua DESTINATION Script COMPONENT BrightonBeach)

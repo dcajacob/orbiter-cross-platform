@@ -10,7 +10,7 @@ Orbiter ambient, diffuse, emissive, and specular material properties. Mesh
 animations run in each slot's local coordinates before applying its vessel
 offset. The ground shadow follows that same geometry. The Vulkan client reads
 `EnableVesselShadows` each frame. Disabling it clears existing vessel shadows
-and skips projection. The 100 km projection limit uses height above Earth's
+and skips projection. The 100 km projection limit uses height above the body's
 reference sphere, so moving away from Kennedy at low altitude keeps the shadow
 on the sunlit terrain.
 
@@ -320,3 +320,25 @@ From that runtime directory, run:
 Use `--scenario=ShuttleA-Runway33` for the Shuttle-A view. For a Windows
 reference capture, set `ORBITER_VULKAN_CAPTURE_FRAME` to a writable BMP path.
 The client saves the first rendered vessel frame directly from Vulkan.
+
+### Brighton Beach
+
+The Vulkan client reads each body's stock surface archive from the configured
+planet texture tree. For Brighton Beach, install the Moon's surface and
+elevation archives alongside Earth's. The camera determines which body's
+nearby bases and shadows to draw. An apparent diameter of one pixel brings
+a distant textured body into view.
+
+Install the demonstration into the same runtime asset tree on either platform:
+
+```sh
+cmake --install <vulkan-build> --prefix <runtime-assets> --component BrightonBeach
+```
+
+Choose **Vulkan / BrightonHover** in the launcher. The stock DeltaGlider on
+pad 4 lifts off under hover thrust, holds at 40 m above its starting height,
+then descends until it has sustained ground contact for two seconds. The
+script writes height, vertical speed and ground contact to `brighton.csv`
+in the working directory. For the interplanetary flight, choose the stock
+**Tutorials / DG to the moon** scenario and install its matching
+`Flights/DG to the moon` recording.

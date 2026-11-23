@@ -13,6 +13,7 @@ layout(set=3,binding=0,std140) uniform Material {
     vec4 specular;
 } material;
 layout(location=0) out vec4 color;
+layout(location=6) flat in float airless;
 void main() {
     vec4 texel = texture(skin, texcoord);
     // Live MFD surfaces already contain the instrument color. The HUD uses
@@ -62,7 +63,7 @@ void main() {
             lit += 0.55 * reflectance * pow(highlight, power);
         }
     } else {
-        float haze = smoothstep(4000.0, 65000.0, distanceAlongView);
+        float haze = (1.0-airless) * smoothstep(4000.0, 65000.0, distanceAlongView);
         float illumination = 0.45 + 0.55 * max(dot(normalize(surfaceNormal), toLight), 0.0);
         lit = texel.rgb * material.diffuse.rgb * illumination;
         if (material.emission.a == 1.0) lit = mix(lit, vec3(0.42, 0.61, 0.80), haze);
