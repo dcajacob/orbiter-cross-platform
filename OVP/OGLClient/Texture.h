@@ -29,6 +29,7 @@ struct OGLTexture
 	GLuint m_RBO;
 	unsigned int m_RefCnt;
 	bool m_InCache;
+	bool m_RenderMipmaps = false;
 	int m_Width;
 	int m_Height;
 	bool Release();

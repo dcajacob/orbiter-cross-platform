@@ -1580,7 +1580,7 @@ bool OGLClient::Blt (SURFHANDLE tgt, int tgtx, int tgty, SURFHANDLE src, int src
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        Renderer::PopRenderTarget();
+        Renderer::PopRenderTarget(false);
         auto copy=mTextureManager->CreateTextureFromTexId(id,w,h);copy->m_colorkey=original->m_colorkey;
         const bool result=Blt(tgt,tgtx,tgty,copy,0,0,w,h,flag);copy->Release();return result;
     }

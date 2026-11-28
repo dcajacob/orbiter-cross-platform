@@ -38,7 +38,7 @@ namespace Renderer
     void PopFrontFace();
     void SetViewPort(int w, int h);
     void PushRenderTarget(OGLTexture *);
-    void PopRenderTarget();
+    void PopRenderTarget(bool written = true);
     void PushBlendFunc(GLenum a, GLenum b);
     void PopBlendFunc();
     void Sync();

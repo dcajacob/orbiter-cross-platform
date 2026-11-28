@@ -136,6 +136,8 @@ private:
 	OGLCamera *cam;               // camera object
 	OGLCelestialSphere *csphere;  // celestial sphere background
 	int iVCheck;             // index of last object checked for visibility
+	bool initialVesselsPending = true;
+	double ApparentRadiusPixels(OBJHANDLE object) const;
 	std::vector<OBJHANDLE> pendingVessels;
 //	uint32_t zclearflag;          // z and stencil buffer clear flag
 

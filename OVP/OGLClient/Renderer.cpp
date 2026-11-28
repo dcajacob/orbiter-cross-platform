@@ -30,6 +30,7 @@ void CheckError(const char *s) {
 OGLLight g_lights[MAX_LIGHTS];
 
 struct FBParamSave {
+    OGLTexture *target;
     GLint fb;
     GLint viewport[4];
 };
@@ -213,11 +214,18 @@ void SetViewPort(int w, int h)
     glViewport(current_viewport[0],current_viewport[1],w,h);
 }
 
-void PopRenderTarget() {
+void PopRenderTarget(bool written) {
     FBParamSave save = lastFBParams.back();
     lastFBParams.pop_back();
     //printf("PopRenderTarget -> %d - %d %d %d %d\n", save.fb, save.viewport[0],save.viewport[1],save.viewport[2],save.viewport[3]);
     glBindFramebuffer(GL_FRAMEBUFFER, save.fb);
+    if (written && save.target->m_RenderMipmaps) {
+        GLint previous;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+        glBindTexture(GL_TEXTURE_2D, save.target->m_TexId);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, previous);
+    }
     glViewport(save.viewport[0],save.viewport[1],save.viewport[2],save.viewport[3]);
     current_fb = save.fb;
     memcpy(current_viewport, save.viewport, sizeof(current_viewport));
@@ -228,6 +236,7 @@ void PushRenderTarget(OGLTexture *tex) {
     assert(tex);
 
     FBParamSave save;
+    save.target = tex;
     save.fb = current_fb;
     memcpy(save.viewport, current_viewport, sizeof(current_viewport));
     lastFBParams.push_back(save);

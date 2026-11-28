@@ -133,5 +133,6 @@ bool OGLClient::UploadSurfacePixels(SURFHANDLE surface,int width,int height,cons
     if(texture->m_Width!=width || texture->m_Height!=height)return false;
     PixelTransfer transfer(false);glBindTexture(GL_TEXTURE_2D,texture->m_TexId);
     glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    if (texture->m_RenderMipmaps) glGenerateMipmap(GL_TEXTURE_2D);
     return glGetError()==GL_NO_ERROR;
 }

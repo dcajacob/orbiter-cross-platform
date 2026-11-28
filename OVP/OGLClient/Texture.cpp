@@ -934,7 +934,8 @@ OGLTexture *TextureManager::GetTextureForRendering(int w, int h, int attrib)
 //    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 //    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    if(attrib & OAPISURFACE_MIPMAPS) {
+    tex->m_RenderMipmaps = (attrib & OAPISURFACE_MIPMAPS) != 0;
+    if (tex->m_RenderMipmaps) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glGenerateMipmap(GL_TEXTURE_2D);
     } else {
@@ -1092,7 +1093,11 @@ void OGLTexture::InitSize()
 void OGLTexture::MakeRenderable()
 {
     GLint previous=0,compressed=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
-    glBindTexture(GL_TEXTURE_2D,m_TexId);glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_COMPRESSED,&compressed);
+    glBindTexture(GL_TEXTURE_2D,m_TexId);
+    GLint filter;
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &filter);
+    m_RenderMipmaps = filter != GL_NEAREST && filter != GL_LINEAR;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_COMPRESSED,&compressed);
     if(compressed){
         // Stock panel/vessel textures can become drawing targets after load.
         // Preserve their actual decoded pixels and handle when making them RW.

@@ -143,14 +143,17 @@ void Scene::Initialise ()
 	*/
 }
 
+double Scene::ApparentRadiusPixels(OBJHANDLE object) const
+{
+	VECTOR3 position;
+	oapiGetGlobalPos(object, &position);
+	const double distance = std::max(0.1, dist(position, *cam->GetGPos()));
+	return oapiGetSize(object) * viewH / (distance * cam->GetTanAp());
+}
+
 void Scene::CheckVisual (OBJHANDLE hObj)
 {
-	VECTOR3 pos;
-	oapiGetGlobalPos (hObj, &pos);
-	double rad = oapiGetSize (hObj);
-	double dst = std::max(0.1, dist (pos, *cam->GetGPos()));
-	double apprad = (rad*viewH)/(dst*cam->GetTanAp());
-	// apparent radius of the object in units of viewport pixels
+	const double apprad = ApparentRadiusPixels(hObj);
 
 	VOBJREC *pv = FindVisual (hObj);
 	if (!pv) pv = AddVisualRec (hObj);
@@ -298,6 +301,16 @@ void Scene::Update ()
 	cam->Update (); // update camera parameters
 	// The focus vessel can use its visual to position attachments on the first tick.
 	CheckVisual(oapiGetFocusObject());
+	// Scenario vessels already exist before the renderer subscribes to creations.
+	// Show visible docking targets on the first frame, even at low rendering rates.
+	if (initialVesselsPending) {
+		initialVesselsPending = false;
+		const auto count = oapiGetVesselCount();
+		for (unsigned i = 0; i < count; ++i) {
+			const auto vessel = oapiGetVesselByIndex(i);
+			if (ApparentRadiusPixels(vessel) > 2.0) CheckVisual(vessel);
+		}
+	}
 	// Creation notifications precede engine PostCreation/finalization. Register
 	// immediately, then refresh visibility with the finalized body/current camera.
 	for (auto body:pendingVessels) CheckVisual(body);

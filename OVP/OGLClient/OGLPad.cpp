@@ -130,8 +130,6 @@ OGLPad::~OGLPad ()
     nvgEndFrame(s_nvg);
 	if(m_tex) {
 		Renderer::PopRenderTarget();
-		glBindTexture(GL_TEXTURE_2D, m_tex->m_TexId);
-		glGenerateMipmap(GL_TEXTURE_2D);
 	} else {
 		Renderer::PopBool();
 	}
