@@ -720,8 +720,8 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         for(unsigned char key:input.keys)inputTrace<<hex[key>>4]<<hex[key&15];
         inputTrace<<','<<input.x<<','<<input.y<<','<<input.rz<<','<<input.alternate<<','<<input.throttle<<'\n';
     }
-    bool vulkanView = false;
-    Runtime(Resources& data,bool useVulkan):resources(data),config(data.config),celestial(config,data.data,data.modules),world(*this),vulkanView(useVulkan) {}
+    const char* graphicsModulePath;
+    Runtime(Resources& data,const char* modulePath):resources(data),config(data.config),celestial(config,data.data,data.modules),world(*this),graphicsModulePath(modulePath) {}
     void Finish() {
         if(finished)return;
 #ifdef ORBITER_NATIVE_COCKPIT
@@ -868,8 +868,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         }
 #endif
         render.lifetime=this;BindVesselObserver(VesselEvent,this);
-        const char* graphicsPath = vulkanView ? "Graphics/VulkanClient.so" : "Graphics/OGLClient.so";
-        graphicsModule=std::make_unique<NativeModule>(resources.modules.Resolve(graphicsPath),ORBITER_NATIVE_GRAPHICS,&render);
+        graphicsModule=std::make_unique<NativeModule>(resources.modules.Resolve(graphicsModulePath),ORBITER_NATIVE_GRAPHICS,&render);
         render.graphics=static_cast<NativeGraphics*>(graphicsModule->Instance());render.graphics->Open();
         UInt32 viewportWidth=0,viewportHeight=0;
         render.graphics->clbkGetViewportSize(&viewportWidth,&viewportHeight);
@@ -1344,7 +1343,7 @@ int main(int argc,char** argv) {
         std::map<std::string,std::string> arguments;
         for(int i=1;i<argc;++i) {
             std::string name=argv[i];
-            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --run]\n";return 0;}
+            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan|d3d9 --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --run]\n";return 0;}
             if(name.rfind("--",0)!=0 || arguments.count(name))throw std::runtime_error("Invalid or duplicate argument: "+name);
             if(name=="--run" || name=="--fixed-ui-clock"){arguments[name]="1";continue;}
             if(i+1==argc || std::string(argv[i+1]).rfind("--",0)==0)throw std::runtime_error("Argument value missing: "+name);
@@ -1377,9 +1376,12 @@ int main(int argc,char** argv) {
         const double capture=arguments.count("--capture-time")?FlightNumber(arguments.at("--capture-time")):-1;
         if(fixed<=0 || (arguments.count("--capture-time") && capture<0) || !renderEvery || !sessions || (ticks && frames))throw std::runtime_error("Invalid frame/step/capture/session limits");
         const auto graphics = arguments.count("--graphics") ? arguments.at("--graphics") : "opengl";
-        if(graphics!="opengl" && graphics!="vulkan")
+        if(graphics!="opengl" && graphics!="vulkan" && graphics!="d3d9")
             throw std::runtime_error("Unknown graphics client: "+graphics);
-        const bool vulkanView = graphics == "vulkan";
+        const bool directCockpit = graphics != "opengl";
+        const bool guiOverlay = graphics != "d3d9";
+        const char* graphicsPath = graphics == "vulkan" ? "Graphics/VulkanClient.so" :
+            graphics == "d3d9" ? "Graphics/D3D9Client.so" : "Graphics/OGLClient.so";
         std::srand(0);SeedRandom(0);
 #ifdef ORBITER_NATIVE_COCKPIT
         // Original full-client captures include particle draws before world startup.
@@ -1396,7 +1398,7 @@ int main(int argc,char** argv) {
         else {const char* data=std::getenv("XDG_DATA_HOME");const char* home=std::getenv("HOME");if(data && *data)save=std::filesystem::path(data)/"orbiter/Scenarios/Quicksave.scn";else if(home)save=std::filesystem::path(home)/".local/share/orbiter/Scenarios/Quicksave.scn";else throw std::runtime_error("Provide --save or a user data directory");}
         unsigned launches=0;bool startRunning=arguments.count("--run")!=0;
         for(int session=0;session<sessions;++session) {
-            Runtime application(resources,vulkanView);
+            Runtime application(resources,graphicsPath);
             ++launches;
             const auto output=evidence.empty() || (sessions==1 && launches==1)?evidence:evidence/("session-"+std::to_string(launches));
 #ifdef ORBITER_NATIVE_COCKPIT
@@ -1460,14 +1462,18 @@ int main(int argc,char** argv) {
                 if(application.reloadPending) {if(!std::filesystem::is_regular_file(save)){std::cerr<<"No saved scenario exists: "<<save<<'\n';application.reloadPending=false;}else{scenario=save;reload=true;break;}}
                 if(input.width>0 && input.height>0) {
 #ifdef ORBITER_NATIVE_COCKPIT
-                    application.render.graphics->NewGuiFrame();
-                    BeginCockpitGuiFrame();
+                    if(guiOverlay) {
+                        application.render.graphics->NewGuiFrame();
+                        BeginCockpitGuiFrame();
+                    }
 #endif
                     application.render.paused=!application.running;application.render.graphics->Status(application.Status());application.render.graphics->Render();
 #ifdef ORBITER_NATIVE_COCKPIT
-                    if(vulkanView && application.render.camera->IsInternal()) application.cockpit->Render();
-                    application.cockpit->Draw();
-                    application.render.graphics->RenderGui();
+                    if(directCockpit && application.render.camera->IsInternal()) application.cockpit->Render();
+                    if(guiOverlay) {
+                        application.cockpit->Draw();
+                        application.render.graphics->RenderGui();
+                    }
 #endif
                     if(!application.render.graphics->Present())throw std::runtime_error("Native frame presentation failed");++presented;
                 } else std::this_thread::sleep_for(std::chrono::milliseconds(10));
