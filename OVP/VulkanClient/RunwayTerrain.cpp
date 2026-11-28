@@ -622,6 +622,15 @@ BodyView RunwayTerrain::View(unsigned width, unsigned height) const
     view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - radius_;
     view.vertical = 1.0 / std::tan(oapiCameraAperture());
     view.horizontal = view.vertical * height / width;
+#ifndef _WIN32
+    if (bodyName_ == "Earth" && view.atmosphere) {
+        using orbiter::production::RenderConfig;
+        view.orbital = orbiter::graphics::EarthAppearance(body_,radius_,view.altitude,
+            Dot(view.camera.origin,view.sun)/(radius_+view.altitude),
+            *static_cast<const bool*>(RenderConfig(CFGPRM_ATMHAZE)),
+            *static_cast<const bool*>(RenderConfig(CFGPRM_ATMFOG)));
+    }
+#endif
     return view;
 }
 

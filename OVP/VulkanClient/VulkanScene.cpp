@@ -193,6 +193,11 @@ void Scene::Open(SDL_Window* window, bool trace)
     sampler.max_lod = 15;
     sampler_ = SDL_CreateGPUSampler(device_, &sampler);
     Require(sampler_ != nullptr, "Create Vulkan sampler");
+    auto cloudSampler = sampler;
+    cloudSampler.enable_anisotropy = true;
+    cloudSampler.max_anisotropy = 8.0f;
+    cloudSampler_ = SDL_CreateGPUSampler(device_, &cloudSampler);
+    Require(cloudSampler_ != nullptr, "Create orbital cloud sampler");
     auto vesselSampler = sampler;
     vesselSampler.enable_anisotropy = true;
     vesselSampler.max_anisotropy = 4.0f;
@@ -640,13 +645,13 @@ void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud, const std::fil
     cloudMaps_.emplace(body, CloudMaps{UploadTexture(cloud, true), path, std::min(maxLevel,9)});
 }
 
-void Scene::BindCloudMap(SDL_GPURenderPass* pass, OBJHANDLE body, unsigned slot)
+void Scene::BindCloudMap(SDL_GPURenderPass* pass, OBJHANDLE body, unsigned slot, bool orbital)
 {
     const auto it = cloudMaps_.find(body);
     const auto* layer = it == cloudMaps_.end() ? nullptr : &it->second;
     const SDL_GPUTextureSamplerBinding bindings[] = {
-        {layer ? layer->global : emptyCloud_, sampler_},
-        {layer && layer->detail ? layer->detail : emptyCloud_, terrainSampler_}};
+        {layer ? layer->global : emptyCloud_, orbital ? cloudSampler_ : sampler_},
+        {layer && layer->detail ? layer->detail : emptyCloud_, orbital ? cloudSampler_ : terrainSampler_}};
     SDL_BindGPUFragmentSamplers(pass, slot, bindings, 2);
 }
 
@@ -838,7 +843,7 @@ void Scene::ShutdownGui()
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; };
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; };
 AirUniform Atmosphere(const BodyView& view)
 {
     AirUniform air{};
@@ -855,6 +860,7 @@ AirUniform Atmosphere(const BodyView& view)
     air.clouds[2] = float(std::sin(view.cloudRotation));
     air.clouds[3] = float(view.cloudShadow);
     air.cloudWindow = view.cloudWindow;
+    air.orbital = view.orbital;
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
@@ -863,7 +869,7 @@ AirUniform Atmosphere(const BodyView& view)
 void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, const BodyView& view)
 {
     SDL_BindGPUGraphicsPipeline(pass, terrain_);
-    BindCloudMap(pass, view.body, 1);
+    BindCloudMap(pass, view.body, 1, view.orbital.parameters[0]>0);
     // The view translation is evaluated in double before the GPU sees it.
     // Neighbouring patches meet in body-fixed coordinates at every altitude.
     SceneUniform bodyProjection{};
@@ -1027,7 +1033,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         if (kind == DrawPass::Opaque) {
             // The sky supplies the background for translucent vessel materials.
             SDL_BindGPUGraphicsPipeline(pass, sky_);
-            BindCloudMap(pass, view.body, 0);
+            BindCloudMap(pass, view.body, 0, view.orbital.parameters[0]>0);
             SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         }
@@ -1203,6 +1209,8 @@ void Scene::Close() noexcept
         pipeline = nullptr;
     }
     if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
+    if (cloudSampler_) SDL_ReleaseGPUSampler(device_, cloudSampler_);
+    cloudSampler_ = nullptr;
     if (vesselSampler_) SDL_ReleaseGPUSampler(device_, vesselSampler_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
     if (terrainSampler_) SDL_ReleaseGPUSampler(device_, terrainSampler_);

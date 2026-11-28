@@ -114,8 +114,7 @@ two-millisecond target per frame after the two roots are available.
 
 Open the stock **The Solar System → Earth → In low orbit over Africa** scenario
 for the external view of the DeltaGlider. The Sun and Earth rotation at the
-scenario date determine the lighting. The surface and sky use the same
-height-dependent atmospheric scattering approximation.
+scenario date determine the lighting. On Linux the orbital terrain, cloud contrast and inner horizon haze follow the stock OpenGL lighting. The outer limb uses Vulkan's height-dependent scattering profile. The renderer blends into this appearance between 80 and 120 km above stock Earth.
 
 To fly the camera down to Kennedy, put `EarthDescent.lua` in the runtime's
 `Script` directory. Copy the stock scenario to

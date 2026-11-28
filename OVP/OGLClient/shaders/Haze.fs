@@ -7,10 +7,12 @@ in vec2 TexCoord;
 in vec4 col;
 
 uniform sampler2D colorTexture;
+uniform float opacity;
 
 void main()
 {
 	vec4 c = texture(colorTexture, TexCoord);
-	color = texture(colorTexture, TexCoord) * col;
+	color = c * col;
+	color.a *= opacity;
 	//color=vec4(1.0,0.0,0.0,1.0);
 }

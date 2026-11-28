@@ -1,18 +1,18 @@
 # Replaying the matched Linux flights
 
-Use an empty SSD work directory and the prepared Linux data cache. This example uses the extracted engineering kit, the compiled read-only OpenGL capture observer from the evidence archive, and the local source branch `codex/common-linux-local-lights`. The private Weston test compositor needs access to the Intel render device. It runs on its own socket.
+Use an empty SSD work directory and the prepared Linux data cache. This example uses the extracted engineering kit, the compiled read-only OpenGL capture observer from the evidence archive, and the local source branch `codex/common-linux-orbital-earth`. The private Weston test compositor needs access to the Intel render device. It runs on its own socket.
 
 ```sh
 repo=/home/dan/GIT/orbiter-cross-platform
 cache="$repo/out"
-artifacts="$cache/common-linux-local-lights"
+artifacts="$cache/common-linux-orbital-earth"
 work=$(mktemp -d /var/tmp/dan-builds/orbiter-five-replay.XXXXXXXX)
 export TMPDIR="$work"
 mkdir "$work/engine"
 tar -xzf "$artifacts/Orbiter-common-host-ubuntu24.04-amd64.tar.gz" -C "$work/engine"
-tar -xzf "$cache/common-linux-particles/Orbiter-common-stock-assets.tar.gz" -C "$work"
+tar -xzf "$artifacts/Orbiter-common-stock-assets.tar.gz" -C "$work"
 tar -xzf "$artifacts/ubuntu24-flight-evidence.tar.gz" -C "$work" inputs
-git -C "$repo" archive codex/common-linux-local-lights Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$work"
+git -C "$repo" archive codex/common-linux-orbital-earth Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$work"
 suite="$work/Tests/Production/CommonFlights"
 export ORBITER_COMMON_OBSERVER="$work/inputs/read_finalized_tick.so"
 for renderer in opengl vulkan d3d9; do
@@ -32,7 +32,7 @@ python3 "$suite/check_flight_effects.py" --root "$work" --cache "$cache" --outpu
 
 The cockpit input looks down, holds the view, and commands both MFD mode changes and one HUD mode change at tick 30. The checks read the simulator mode transitions and compare actual display rectangles on the backbuffer at ticks 20 and 50. The ISS fixture approaches from seven metres. The arm fixture flies with one presentation per simulation tick, followed by a separate run displaying every fourth tick. The lunar scenario adds `TransitObserver.lua` to sample ground contact and position. Its stock flight recorder files are in the asset archive.
 
-The common branch includes the native D3D9 build helper, host and OpenGL fixes, and the exact flight inputs. The OpenGL/Vulkan simulator lineage is `9be3794a`. The D3D9 helper consumes the pinned renderer source from local branch `codex/dxvk-linux-local-lights`, including live 3D cockpit displays and multi-body terrain. It compiles against the common simulator headers and generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for manual launches and external add-on builds.
+The common branch includes the native D3D9 build helper, host and OpenGL fixes, and the exact flight inputs. The OpenGL/Vulkan simulator lineage is `9be3794a`. The D3D9 helper consumes the pinned renderer source from local branch `codex/dxvk-linux-orbital-earth`, including live 3D cockpit displays and multi-body terrain. It compiles against the common simulator headers and generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for manual launches and external add-on builds.
 
 For the D3D9 HUD-off control, use a second copy of the inputs so the primary VC replay stays intact. This check compares the HUD and both MFD rectangles on matched frames. It also checks the lunar terrain draws, the Brighton Beach mesh uploads and the landing frame.
 
@@ -98,3 +98,19 @@ python3 "$suite/check_local_lights.py" --root "$work" --cache "$cache" --output 
 ```
 
 Each renderer saves both backbuffers at eight simulation seconds with both main engines at full thrust. The check measures near and distant pavement, compares the lit pavement to OpenGL, and verifies that the two flight-state traces match byte for byte.
+
+## Earth from Atlantis
+
+The external Atlantis and Carina frame at 10 seconds is the orbital Earth reference view.
+The cloud field and the band just inside the solid horizon use the previous OpenGL
+frame as their target. The blue band outside the solid horizon uses the previous
+Vulkan frame. Compare unmodified 1280 × 720 backbuffers from the same time and
+camera. Extract the previous local-light build's reference frames, then run the check.
+
+```sh
+mkdir -p "$work/prior"
+tar -xzf "$cache/common-linux-local-lights/ubuntu26-flight-evidence.tar.gz" -C "$work/prior" screens
+python3 "$suite/check_orbital_earth.py" --reference "$work/prior/screens" --flights "$work/final" --output "$work/orbital-earth.json"
+```
+
+The check reports RGB error in 8-bit channel levels and the spatial correlation of fine cloud detail. Each scanline uses the solid horizon in the earlier D3D9 frame to locate its inner and outer bands. The asset archive beside this runtime includes the OpenGL limb shader.

@@ -7,6 +7,7 @@
 #include "Production/NativeGraphics.h"
 #endif
 
+#include "../OGLClient/OrbitalAppearance.h"
 #include <array>
 #include <iostream>
 #include <string>
@@ -76,6 +77,7 @@ struct BodyView {
     bool atmosphere = false;
     std::array<float,4> cloudWindow{};
     double cloudAltitude = 0, cloudRotation = 0, cloudShadow = 0;
+    orbiter::graphics::OrbitalAppearance orbital;
     SceneFrame camera, ground;
     VECTOR3 sun{};
     double radius = 1.0, altitude = 0.0, horizontal = 1.0, vertical = 1.0;

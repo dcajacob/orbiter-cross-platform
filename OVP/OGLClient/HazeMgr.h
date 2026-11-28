@@ -35,6 +35,7 @@ public:
 
 private:
 	OBJHANDLE obj;
+	bool isEarth = false;
 	const vPlanet *vp;
 	VECTOR3 basecol;
 	double rad;    // planet radius

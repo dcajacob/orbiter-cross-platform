@@ -47,3 +47,11 @@ vec3 cloudView(vec3 ray, float limitKm, vec3 background) {
     vec3 cloud = vec3(0.04 + 0.94*sqrt(light));
     return mix(background, aerialColor(ray,t,cloud), density);
 }
+
+vec3 orbitalClouds(vec3 ray, float limitKm, vec3 background) {
+    float t = cloudRange(air.eyeRadius.xyz,ray);
+    if (t <= 0.0 || t > limitKm) return background;
+    vec3 p = air.eyeRadius.xyz+t*ray;
+    float diffuse = max(0.0,dot(normalize(p),air.sunlight.xyz));
+    return mix(background,vec3(diffuse),cloudDensity(p));
+}

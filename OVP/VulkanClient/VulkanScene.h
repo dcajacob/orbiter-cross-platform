@@ -157,7 +157,7 @@ private:
     };
     std::map<OBJHANDLE, CloudMaps> cloudMaps_;
     SDL_GPUTexture* emptyCloud_ = nullptr;
-    void BindCloudMap(SDL_GPURenderPass*, OBJHANDLE, unsigned slot);
+    void BindCloudMap(SDL_GPURenderPass*, OBJHANDLE, unsigned slot, bool orbital);
     bool guiInitialized_ = false;
     bool guiDrawPending_ = false;
     std::vector<SDL_GPUTexture*> retiredPanelTextures_;
@@ -255,6 +255,7 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* vesselSampler_ = nullptr;
     SDL_GPUSampler* terrainSampler_ = nullptr;
+    SDL_GPUSampler* cloudSampler_ = nullptr;
     SDL_GPUGraphicsPipeline* sky_ = nullptr;
     SDL_GPUGraphicsPipeline* terrain_ = nullptr;
     SDL_GPUGraphicsPipeline* opaque_ = nullptr;

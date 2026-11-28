@@ -21,6 +21,16 @@ void main() {
         if (distanceToCloud > 0.0 && day > 0.0)
             ground *= 1.0 - air.clouds.w * cloudDensity(groundPoint + distanceToCloud*air.sunlight.xyz);
     }
+    vec3 orbitalGround = vec3(0);
+    if (air.orbital.x > 0.0)
+        orbitalGround = earthGround(texture(surfaceTile,texcoord).rgb,surfaceNormal,air.sunlight.xyz,
+                                    air.fog,rangeKm*dot(ray,air.forward.xyz));
     ground = LitByVessels(ground, toEye, surfaceNormal, texture(surfaceTile,texcoord).rgb, vec3(0), 0);
-    color = vec4(cloudView(ray, rangeKm, aerialColor(ray,rangeKm,ground)),1.0);
+    vec3 lit = vec3(0);
+    if (air.orbital.x < 1.0) lit = cloudView(ray, rangeKm, aerialColor(ray,rangeKm,ground));
+    if (air.orbital.x > 0.0) {
+        orbitalGround = LitByVessels(orbitalGround,toEye,surfaceNormal,texture(surfaceTile,texcoord).rgb,vec3(0),0);
+        lit = mix(lit,discHaze(ray,orbitalClouds(ray,rangeKm,orbitalGround)),air.orbital.x);
+    }
+    color = vec4(lit,1.0);
 }

@@ -19,6 +19,8 @@
 #include "Texture.h"
 #include "OGLCamera.h"
 #include "Renderer.h"
+#include "OrbitalAppearance.h"
+#include <string_view>
 #include <glm/gtc/matrix_inverse.hpp>
 
 using namespace oapi;
@@ -27,6 +29,9 @@ HazeManager::HazeManager (const vPlanet *vplanet)
 {
 	vp = vplanet;
 	obj = vp->Object();
+	char name[64]{};
+	oapiGetObjectName(obj,name,sizeof(name));
+	isEarth = std::string_view(name) == "Earth";
 	rad = oapiGetSize (obj);
 	const ATMCONST *atmc = oapiGetPlanetAtmConstants (obj);
 	if (atmc) {
@@ -127,6 +132,42 @@ void HazeManager::Render (OGLCamera *c, glm::mat4 &wmat, bool dual)
 	imat = glm::affineInverse(wmat);
 	VECTOR3 rpos = {imat[3][0], imat[3][1], imat[3][2]};   // camera in local coords (planet radius = 1)
 	double cdist = length (rpos);
+
+    orbiter::graphics::OrbitalAppearance orbit;
+    if (isEarth && cdist > 1.0 + hralt) {
+        VECTOR3 center;
+        oapiGetGlobalPos(obj,&center);
+        const VECTOR3 eye = *c->GetGPos() - center;
+        const VECTOR3 sun = unit(-center);
+        orbit = orbiter::graphics::EarthAppearance(obj,rad,length(eye)-rad,dotp(unit(eye),sun),true,false);
+        if (dual && orbit.parameters[0]>0) {
+            auto* limb = Renderer::GetShader("OrbitalLimb");
+            const auto vec = [](VECTOR3 v) {return glm::vec3(v.x,v.y,v.z);};
+            MATRIX3 camera;
+            oapiCameraRotationMatrix(&camera);
+            const double tanY = c->GetTanAp(), tanX = tanY*c->GetWidth()/c->GetHeight();
+            Renderer::Bind(limb);
+            limb->SetVec4("eye",{float(eye.x*.001),float(eye.y*.001),float(eye.z*.001),float(rad*.001)});
+            limb->SetVec3("sun",vec(sun));
+            limb->SetVec3("cameraRight",vec(mul(camera,_V(tanX,0,0))));
+            limb->SetVec3("cameraUp",vec(mul(camera,_V(0,tanY,0))));
+            limb->SetVec3("cameraForward",vec(mul(camera,_V(0,0,1))));
+            const auto& h = orbit.haze;
+            limb->SetVec4("haze",{h[0],h[1],h[2],h[3]});
+            limb->SetFloat("extent",orbit.parameters[1]);
+            limb->SetFloat("weight",orbit.parameters[0]);
+            Renderer::PushBool(Renderer::DEPTH_TEST,false);
+            Renderer::PushBool(Renderer::CULL_FACE,false);
+            Renderer::PushBool(Renderer::BLEND,true);
+            VBA->Bind();
+            glDrawArrays(GL_TRIANGLES,0,3);
+            VBA->UnBind();
+            Renderer::PopBool();
+            Renderer::PopBool();
+            Renderer::PopBool();
+            Renderer::Unbind(limb);
+        }
+    }
 
 	alpha = dens0 * std::min (1.0, (cdist-1.0)*200.0);
 	if (!dual) alpha = 1.0-alpha;
@@ -231,13 +272,15 @@ void HazeManager::Render (OGLCamera *c, glm::mat4 &wmat, bool dual)
 	hazeShader->SetMat4("u_ViewProjection",*vp);
 	hazeShader->SetMat4("u_Model",transm);
 	VBA->Bind();
-	glDrawElements(GL_TRIANGLE_STRIP, IBO->GetCount(), GL_UNSIGNED_SHORT, 0);
+	hazeShader->SetFloat("opacity",1.0f-orbit.parameters[0]);
+	if (orbit.parameters[0] < 1.0f) glDrawElements(GL_TRIANGLE_STRIP, IBO->GetCount(), GL_UNSIGNED_SHORT, 0);
 	VBA->UnBind();
 
 //	dev->DrawIndexedPrimitive (D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_DIFFUSE |
 //		D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE2(0), Vtx, 2*HORIZON_NSEG, Idx, nIdx, 0);
 
 	if (dual) {
+		hazeShader->SetFloat("opacity",1.0f);
 		h2 = h1;
 		r2 = hscale * r1*r1;
 		HVERTEX *v = (HVERTEX *)VBO->Map();

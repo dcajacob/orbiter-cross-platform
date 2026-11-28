@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 
-RENDERER_COMMIT = "8208f9d5be046b5e7fa5d7e750b500c6e0ac104a"
+RENDERER_COMMIT = "a89bf2d94c978dac19af76e2b2213b278b2b1c72"
 
 
 def main():
@@ -43,6 +43,7 @@ def main():
     archive.unlink()
     for headers in ("Src", "Orbitersdk"):
         (source / headers).symlink_to(host / headers, target_is_directory=True)
+    (source / "OVP/OGLClient").symlink_to(host / "OVP/OGLClient", target_is_directory=True)
     build = scratch / "build"
     subprocess.run(["cmake", "-S", source / "OVP/D3D9Client/Native", "-B", build, "-G", "Ninja",
                     "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", f"-DORBITER_ENGINE_BUILD={engine}",
