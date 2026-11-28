@@ -1,26 +1,51 @@
-# Replaying the matched Linux flights
+# Linux release flight checks
 
-Use an empty SSD work directory and the prepared Linux data cache. This example uses the extracted engineering kit, the compiled read-only OpenGL capture observer from the evidence archive, and the local source branch `codex/common-linux-msaa`. The private Weston test compositor needs access to the Intel render device. It runs on its own socket.
+Run `check_linux_release.py` to qualify the installed Qt launcher and the common
+runtime together. The release passes when all five stock flights and their
+controls pass on OpenGL, Vulkan and D3D9/DXVK, and **both stock camera tours
+pass through the launcher on each renderer**. A failed or incomplete tour
+fails the command.
+
+Each tour runs on its own private Wayland seat. The check selects the stock
+2024 Edition scenario in the Qt launcher and verifies the spawned command and
+loaded renderer. It copies the selected configuration and joystick sidecar into
+a fresh session, sets windowed 4× MSAA and an auto-hidden menu, and directs saves
+there. F4 must visibly open, hide and reopen the menu. The stock script controls
+the simulation clock. Two fresh quicksaves several seconds apart must agree on the
+final camera, including its target, location, direction and field of view.
+Solar system finishes with Earthrise from the Moon at about 12 minutes. Earth
+views finishes over New Mexico at about 2½ minutes. Escape must return to the
+launcher and the launcher must receive exit status 0 from that simulator PID.
+
+The example uses the common player on the Linux qualification host. It needs
+the Qt project launcher on PATH (or `--launcher /path/to/orbiter-qt-launcher`),
+`strace`, the prepared Weston input fixture and Intel GPU access. Run with a
+fresh SSD output directory. The prepared inputs include the compiled OpenGL
+capture observer used by the five stock flights.
 
 ```sh
 repo=/home/dan/GIT/orbiter-cross-platform
 cache="$repo/out"
-artifacts="$cache/common-linux-msaa"
-work=$(mktemp -d /var/tmp/dan-builds/orbiter-five-replay.XXXXXXXX)
-export TMPDIR="$work"
-mkdir "$work/engine"
-tar -xzf "$artifacts/Orbiter-common-host-ubuntu24.04-amd64.tar.gz" -C "$work/engine"
-tar -xzf "$cache/common-linux-orbital-earth/Orbiter-common-stock-assets.tar.gz" -C "$work"
-tar -xzf "$artifacts/ubuntu24-flight-evidence.tar.gz" -C "$work" inputs
-git -C "$repo" archive codex/common-linux-msaa Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$work"
-suite="$work/Tests/Production/CommonFlights"
-export ORBITER_COMMON_OBSERVER="$work/inputs/read_finalized_tick.so"
-for renderer in opengl vulkan d3d9; do
-  python3 "$suite/run_flights.py" --root "$work" --cache "$cache" --output "$work/final" "$renderer"
-  python3 "$suite/run_flights.py" --root "$work" --cache "$cache" --output "$work/final-sparse" --arm-stride 4 "$renderer" atlantis
-done
-python3 "$suite/score_flights.py" --root "$work" --output "$work/results.json" --require-parity --require-samples 4
+player="$cache/common-linux-msaa/player"
+scratch=$(mktemp -d /var/tmp/dan-builds/orbiter-linux-release.XXXXXXXX)
+export TMPDIR="$scratch"
+mkdir "$scratch/kit"
+ln -s "$player/engine" "$player/assets" "$player/profiles" "$scratch/kit/"
+tar -xzf "$cache/common-linux-msaa/ubuntu24-flight-evidence.tar.gz" -C "$scratch/kit" inputs
+git -C "$repo" archive codex/linux-release-launcher-tours Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$scratch"
+suite="$scratch/Tests/Production/CommonFlights"
+python3 "$suite/check_linux_release.py" --root "$scratch/kit" --cache "$cache" --output "$scratch/qualification"
+work="$scratch/qualification/stock"
 ```
+
+`qualification/release-results.json` records the aggregate verdict and each
+renderer/scenario result. The `tours/` subdirectories retain the actual commands,
+F4 input and menu geometry, camera samples, final saves, and process exit records.
+`stock/results.json` contains the physics and image checks. The default is three
+concurrent checks. Use `--jobs 1` to run serially or `--jobs 6` to fly all
+six launcher tours concurrently on separate seats.
+
+## Matched stock flights
 
 The normal matrix uses a 50 ms fixed simulation step, or 500 ms for stock Earth-to-Moon playback, with isolated simulator and graphics random streams. The supplied configuration enables particle streams and vessel local lights. The fixed-step observer captures OpenGL at the same simulation tick as the Vulkan and DXVK backbuffers. Each new process gets an independent save location, user data directory and compositor. The ISS reload reads the save produced by that same renderer. A run directory must be new so a previous capture or save cannot satisfy the checks.
 
@@ -32,7 +57,7 @@ python3 "$suite/check_flight_effects.py" --root "$work" --cache "$cache" --outpu
 
 The cockpit input looks down, holds the view, and commands both MFD mode changes and one HUD mode change at tick 30. The checks read the simulator mode transitions and compare actual display rectangles on the backbuffer at ticks 20 and 50. The ISS fixture approaches from seven metres. The arm fixture flies with one presentation per simulation tick, followed by a separate run displaying every fourth tick. The lunar scenario adds `TransitObserver.lua` to sample ground contact and position. Its stock flight recorder files are in the asset archive.
 
-The common branch includes the native D3D9 build helper, host and OpenGL fixes, and the exact flight inputs. The OpenGL/Vulkan simulator lineage is `9be3794a`. The D3D9 helper consumes the pinned renderer source from local branch `codex/dxvk-linux-msaa`, including live 3D cockpit displays and multi-body terrain. It compiles against the common simulator headers and generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for manual launches and external add-on builds.
+The common branch includes the native D3D9 build helper, host and OpenGL fixes, and the exact flight inputs. The D3D9 helper consumes the renderer commit pinned in `build_d3d9.py`, including live 3D cockpit displays and multi-body terrain. It compiles against the common simulator headers and generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for manual launches and external add-on builds.
 
 For the D3D9 HUD-off control, use a second copy of the inputs so the primary VC replay stays intact. This check compares the HUD and both MFD rectangles on matched frames. It also checks the lunar terrain draws, the Brighton Beach mesh uploads and the landing frame.
 
@@ -136,9 +161,9 @@ python3 "$suite/check_msaa.py" --root "$work" --cache "$cache" --output "$work/m
 
 ## In-flight menu on the stock camera tours
 
-The two optional cases open, hide and reopen the in-flight menu after loading
-the stock Solar system and Earth views scenarios. They check the visible
-menu position after each F4 press and require a normal simulator exit.
+For a short renderer debugging run, these replay cases inject F4 after loading
+the stock scenarios and check the menu positions. The full release command above
+exercises the launcher and verifies the scripted endings.
 
 ```sh
 python3 "$suite/run_flights.py" --root "$work" --cache "$cache" \

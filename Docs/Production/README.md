@@ -12,6 +12,14 @@ budgets. The [native orbital flight host](NativeFlight.md) adds keyboard/joystic
 control paths, independent timing and original docking/persistence. These remain
 narrower deliveries than the stock release.
 
+## Linux renderer release checks
+
+The common Linux kit uses a single flight qualification command for OpenGL,
+Vulkan and D3D9/DXVK. It requires the five matched stock flights and six
+launcher tours. Each renderer must open the F4 menu, reach Earthrise in
+**Solar system** and the New Mexico camera in **Earth views**, and return
+cleanly to the launcher. [Run the Linux release checks](../../Tests/Production/CommonFlights/README.md)
+
 ## Phase 6 closeout
 
 [Phase6Closeout.json](Phase6Closeout.json) is the finite closeout ledger. It
