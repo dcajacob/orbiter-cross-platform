@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 
-RENDERER_COMMIT = "e1818cf371afe95f5c2c2001920293f05c30a5dd"
+RENDERER_COMMIT = "612a63cc64b695bd6561165f52e877a88618fcee"
 
 
 def main():

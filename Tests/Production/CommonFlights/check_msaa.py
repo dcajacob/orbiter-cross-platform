@@ -6,6 +6,7 @@ import math
 import os
 import re
 import shutil
+from statistics import median
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,13 +59,39 @@ def capture_time(folder, lane):
     return float(entry["seconds"])
 
 
+def missing_woomera_rows(frame):
+    # The fixed 1280×720 view puts the runway near x+y=1001. Follow the
+    # interior from threshold to threshold, excluding the tapered ends.
+    if frame.size != (1280, 720):
+        raise ValueError("Unexpected Woomera capture dimensions")
+    pixels = frame.load()
+
+    def desert_tint(x, y):
+        red, _, blue = pixels[x, y]
+        return red - blue
+
+    missing = []
+    for y in range(308, 421):
+        center = 1001 - y
+        shoulder = median(desert_tint(center + dx, y) for dx in (-12, -10, 10, 12))
+        pavement = min(desert_tint(center + dx, y) for dx in range(-4, 5))
+        if shoulder - pavement < 20:
+            missing.append(y)
+    return missing
+
+
 def compare(case, lane, folders):
     seconds, regions = CASES_TO_CHECK[case]
     frames = []
     for count, folder in zip((1, 4), folders):
         if scene_samples(folder) != (count, count) or not math.isclose(capture_time(folder, lane), seconds, abs_tol=1e-7):
             raise ValueError(f"Wrong sample count or capture time in {folder}")
-        frames.append(picture(folder, lane, case))
+        frame = picture(folder, lane, case)
+        if case == "woomera":
+            missing = missing_woomera_rows(frame)
+            if missing:
+                raise ValueError(f"{lane} lost runway pavement at {count}× on rows {missing}")
+        frames.append(frame)
     if checksum(folders[0]/"flight-state.csv") != checksum(folders[1]/"flight-state.csv"):
         raise ValueError(f"Unmatched flight trajectories in {folders}")
     diff = ImageChops.difference(*frames)
