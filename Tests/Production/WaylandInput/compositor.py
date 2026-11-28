@@ -16,7 +16,7 @@ class Compositor:
         self.output.mkdir(parents=True, exist_ok=False)
         # Unix-domain socket paths are limited to 107 bytes on this platform.
         # A fresh 0700 directory also isolates the fixture from every session.
-        runtime = Path(tempfile.mkdtemp(prefix='orbiter-wl-', dir='/tmp'))
+        runtime = Path(tempfile.mkdtemp(prefix='orbiter-wl-'))
         self.runtime = runtime
         (self.output/'runtime.json').write_text(json.dumps(dict(path=str(runtime),
             mode=oct(runtime.stat().st_mode & 0o777), uid=runtime.stat().st_uid))+'\n')

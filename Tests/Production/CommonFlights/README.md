@@ -1,0 +1,29 @@
+# Replaying the matched Linux flights
+
+Use an empty SSD work directory and the prepared Linux data cache. This example uses the extracted engineering kit, the compiled read-only OpenGL capture observer from the evidence archive, and the local source branch `codex/common-linux-five`. The private Weston test compositor needs access to the Intel render device. It runs on its own socket.
+
+```sh
+repo=/home/dan/GIT/orbiter-cross-platform
+cache="$repo/out"
+artifacts="$cache/common-linux-five-20261127"
+work=$(mktemp -d /var/tmp/dan-builds/orbiter-five-replay.XXXXXXXX)
+export TMPDIR="$work"
+mkdir "$work/engine"
+tar -xzf "$artifacts/Orbiter-common-host-ubuntu26.04-amd64.tar.gz" -C "$work/engine"
+tar -xzf "$artifacts/Orbiter-common-stock-assets.tar.gz" -C "$work"
+tar -xzf "$artifacts/flight-evidence.tar.gz" -C "$work" inputs
+git -C "$repo" archive codex/common-linux-five Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$work"
+suite="$work/Tests/Production/CommonFlights"
+export ORBITER_COMMON_OBSERVER="$work/inputs/read_finalized_tick.so"
+for renderer in opengl vulkan d3d9; do
+  python3 "$suite/run_flights.py" --root "$work" --cache "$cache" --output "$work/final" "$renderer"
+  python3 "$suite/run_flights.py" --root "$work" --cache "$cache" --output "$work/final-sparse" --arm-stride 4 "$renderer" atlantis
+done
+python3 "$suite/score_flights.py" --root "$work" --output "$work/results.json"
+```
+
+The normal matrix uses a 50 ms fixed simulation step, or 500 ms for stock Earth-to-Moon playback, with isolated simulator and graphics random streams. Particle streams are disabled. Each new process gets an independent save location, user data directory and compositor. The ISS reload reads the save produced by that same renderer. A run directory must be new so a previous capture or save cannot satisfy the checks.
+
+The cockpit input looks down, holds the view, and commands both MFD mode changes and one HUD mode change at tick 30. The checks read the simulator mode transitions and compare actual display rectangles on the backbuffer at ticks 20 and 50. The ISS fixture approaches from seven metres. The arm fixture flies with one presentation per simulation tick, followed by a separate run displaying every fourth tick. The lunar scenario adds `TransitObserver.lua` to sample ground contact and position. Its stock flight recorder files are in the asset archive.
+
+The source branch includes the D3D9/DXVK build helper and a patch against its pinned renderer commit, the host and OpenGL fixes, and the exact flight inputs. The OpenGL/Vulkan simulator lineage is `9be3794a`. The native Linux D3D9 lineage is `bdef2848`. The latter is compiled with the common simulator headers and the build-generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for a manual launch and external add-on builds.

@@ -1,0 +1,8 @@
+tick,phase,action,value
+0,before,key,56
+0,before,key,208
+12,before,key,-208
+12,before,key,-56
+30,pre,mfd,0 2
+30,pre,mfd,1 1
+30,pre,hud,1
