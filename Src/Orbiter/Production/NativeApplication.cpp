@@ -1343,15 +1343,16 @@ int main(int argc,char** argv) {
         std::map<std::string,std::string> arguments;
         for(int i=1;i<argc;++i) {
             std::string name=argv[i];
-            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan|d3d9 --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --run]\n";return 0;}
+            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan|d3d9 --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --isolated-renderer-random --run]\n";return 0;}
             if(name.rfind("--",0)!=0 || arguments.count(name))throw std::runtime_error("Invalid or duplicate argument: "+name);
-            if(name=="--run" || name=="--fixed-ui-clock"){arguments[name]="1";continue;}
+            if(name=="--run" || name=="--fixed-ui-clock" || name=="--isolated-renderer-random"){arguments[name]="1";continue;}
             if(i+1==argc || std::string(argv[i+1]).rfind("--",0)==0)throw std::runtime_error("Argument value missing: "+name);
             arguments[name]=argv[++i];
         }
         std::vector<std::string> allowed={"--assets","--data","--modules","--planets","--config","--scenario","--evidence","--frames","--fixed-step","--run","--capture-time","--keymap","--save","--replay","--ticks","--render-every","--sessions","--joystick-throttle-axis","--joystick-twist-axis","--frame-delay-ms","--fixed-ui-clock"};
         allowed.push_back("--fixed-system-step");
         allowed.push_back("--graphics");
+        allowed.push_back("--isolated-renderer-random");
         for(const auto& entry:arguments)if(std::find(allowed.begin(),allowed.end(),entry.first)==allowed.end())throw std::runtime_error("Unknown argument: "+entry.first);
         for(const char* name:{"--assets","--data","--modules","--planets","--config","--scenario"})if(!arguments.count(name))throw std::runtime_error(std::string("Required argument missing: ")+name);
         const auto absolute=[&](const char* name){return std::filesystem::absolute(arguments.at(name));};
@@ -1385,7 +1386,7 @@ int main(int argc,char** argv) {
         std::srand(0);SeedRandom(0);
 #ifdef ORBITER_NATIVE_COCKPIT
         // Original full-client captures include particle draws before world startup.
-        ConfigureRendererRandom(true,0);
+        ConfigureRendererRandom(!arguments.count("--isolated-renderer-random"),0);
 #else
         // Frozen external-view flights have no graphics draws in the CRT stream.
         ConfigureRendererRandom(false,0);

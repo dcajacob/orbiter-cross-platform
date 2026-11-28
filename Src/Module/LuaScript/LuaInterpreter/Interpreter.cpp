@@ -6181,9 +6181,15 @@ int Interpreter::oapi_set_cameramode (lua_State *L)
 	}
 
 	if (cm) {
+		orbiter::production::OwnedCameraMode owned(cm);
 		cm->Init(initstr);
-		oapiSetCameraMode (*cm);
-		orbiter::production::DeleteCameraMode{}(cm);
+#ifdef _WIN32
+		oapiSetCameraMode(*cm);
+#else
+		auto *interp = GetInterpreter(L);
+		if (interp->Status() != 1)
+			interp->execution.OnSimulator([cm] { oapiSetCameraMode(*cm); });
+#endif
 	}
 	return 0;
 }

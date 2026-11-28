@@ -14,6 +14,7 @@
 #ifndef __vVessel_H
 #define __vVessel_H
 
+#include <unordered_map>
 #include "VObject.h"
 #include "OGLMesh.h"
 
@@ -143,7 +144,13 @@ private:
 	} *meshlist;          // list of associated meshes
 	oapi::UInt nmesh;           // number of meshes
 
-	std::vector<double> prevAnimState;  // list of visual animation states
+	struct AnimationFrame {
+        VECTOR3 pivot{};
+        VECTOR3 direction{};
+    };
+    AnimationFrame &VisualFrame(const MGROUP_TRANSFORM *transform);
+    std::unordered_map<const MGROUP_TRANSFORM *, AnimationFrame> animationFrames;
+    std::vector<double> prevAnimState;  // list of visual animation states
 	static OGLTexture *defexhausttex; // default exhaust texture
 	double tCheckLight;    // time for next lighting check
 	bool bLocalLight;      // modified local lighting parameters?

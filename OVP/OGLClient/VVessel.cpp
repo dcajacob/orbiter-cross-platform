@@ -44,6 +44,8 @@ vVessel::vVessel (OBJHANDLE _hObj, const Scene *scene): vObject (_hObj, scene)
 	tCheckLight = oapiGetSimTime()-1.0;
 	LoadMeshes ();
 	InitAnimations ();
+	// Vessel visual-creation callbacks can read animated attachment coordinates.
+	UpdateAnimations ();
 }
 
 vVessel::~vVessel ()
@@ -291,6 +293,7 @@ void vVessel::InitAnimations ()
 void vVessel::ClearAnimations ()
 {
 	prevAnimState.clear();
+	animationFrames.clear();
 }
 
 void vVessel::UpdateAnimations (oapi::UInt mshidx)
@@ -893,6 +896,33 @@ bool vVessel::ModLighting (OGLLight *light)
 	return lightmod;
 }
 
+// Parent animations move the child's coordinate frame. Collision detection
+// also reads the vessel's original transforms, so keep the posed frame here.
+vVessel::AnimationFrame &vVessel::VisualFrame(const MGROUP_TRANSFORM *transform)
+{
+    auto [it, inserted] = animationFrames.try_emplace(transform);
+    auto &frame = it->second;
+    if (inserted) {
+        switch (transform->Type()) {
+        case MGROUP_TRANSFORM::ROTATE: {
+            const auto *rotation = static_cast<const MGROUP_ROTATE *>(transform);
+            frame.pivot = rotation->ref;
+            frame.direction = rotation->axis;
+            break;
+        }
+        case MGROUP_TRANSFORM::TRANSLATE:
+            frame.direction = static_cast<const MGROUP_TRANSLATE *>(transform)->shift;
+            break;
+        case MGROUP_TRANSFORM::SCALE:
+            frame.pivot = static_cast<const MGROUP_SCALE *>(transform)->ref;
+            break;
+        default:
+            break;
+        }
+    }
+    return frame;
+}
+
 void vVessel::Animate (oapi::UInt an, double state, oapi::UInt mshidx)
 {
 	double s0, s1, ds;
@@ -924,7 +954,8 @@ void vVessel::Animate (oapi::UInt an, double state, oapi::UInt mshidx)
 			break;
 		case MGROUP_TRANSFORM::ROTATE: {
 			MGROUP_ROTATE *rot = (MGROUP_ROTATE*)AC->trans;
-			glm::vec3 ax = {(float)(rot->axis.x), (float)(rot->axis.y), (float)(rot->axis.z)};
+			const auto &frame = VisualFrame(rot);
+			glm::vec3 ax = {(float)frame.direction.x, (float)frame.direction.y, (float)frame.direction.z};
 
 //			D3DMAT_RotationFromAxis (ax, (float)ds*rot->angle, &T);
 
@@ -953,31 +984,32 @@ void vVessel::Animate (oapi::UInt an, double state, oapi::UInt mshidx)
 			T[0][3] = T[1][3] = T[2][3] = T[3][0] = T[3][1] = T[3][2] = 0.0f;
 			T[3][3] = 1.0f;
 
-			float dx = (float)(rot->ref.x), dy = (float)(rot->ref.y), dz = (float)(rot->ref.z);
+			float dx = (float)frame.pivot.x, dy = (float)frame.pivot.y, dz = (float)frame.pivot.z;
 			T[3][0] = dx - T[0][0]*dx - T[1][0]*dy - T[2][0]*dz;
 			T[3][1] = dy - T[0][1]*dx - T[1][1]*dy - T[2][1]*dz;
 			T[3][2] = dz - T[0][2]*dx - T[1][2]*dy - T[2][2]*dz;
 			AnimateComponent (AC, T);
 			} break;
 		case MGROUP_TRANSFORM::TRANSLATE: {
-			MGROUP_TRANSLATE *lin = (MGROUP_TRANSLATE*)AC->trans;
+			const VECTOR3 &shift = VisualFrame(AC->trans).direction;
 			T = glm::mat4(1.0);
-			T[3][0] = (float)(ds*lin->shift.x);
-			T[3][1] = (float)(ds*lin->shift.y);
-			T[3][2] = (float)(ds*lin->shift.z);
+			T[3][0] = (float)(ds*shift.x);
+			T[3][1] = (float)(ds*shift.y);
+			T[3][2] = (float)(ds*shift.z);
 			AnimateComponent (AC, T);
 			} break;
 		case MGROUP_TRANSFORM::SCALE: {
-			MGROUP_SCALE *scl = (MGROUP_SCALE*)AC->trans;
+			const auto *scl = static_cast<const MGROUP_SCALE *>(AC->trans);
+			const VECTOR3 &pivot = VisualFrame(scl).pivot;
 			s0 = (s0-AC->state0)/(AC->state1-AC->state0);
 			s1 = (s1-AC->state0)/(AC->state1-AC->state0);
 			T = glm::mat4(1.0);
 			T[0][0] = (float)((s1*(scl->scale.x-1)+1)/(s0*(scl->scale.x-1)+1));
 			T[1][1] = (float)((s1*(scl->scale.y-1)+1)/(s0*(scl->scale.y-1)+1));
 			T[2][2] = (float)((s1*(scl->scale.z-1)+1)/(s0*(scl->scale.z-1)+1));
-			T[3][0] = (float)scl->ref.x * (1.0f-T[0][0]);
-			T[3][1] = (float)scl->ref.y * (1.0f-T[1][1]);
-			T[3][2] = (float)scl->ref.z * (1.0f-T[2][2]);
+			T[3][0] = (float)pivot.x * (1.0f-T[0][0]);
+			T[3][1] = (float)pivot.y * (1.0f-T[1][1]);
+			T[3][2] = (float)pivot.z * (1.0f-T[2][2]);
 			AnimateComponent (AC, T);
 			} break;
 		}
@@ -1017,17 +1049,15 @@ void vVessel::AnimateComponent (ANIMATIONCOMP *comp, const glm::mat4 &T)
 		case MGROUP_TRANSFORM::NULLTRANSFORM:
 			break;
 		case MGROUP_TRANSFORM::ROTATE: {
-			MGROUP_ROTATE *rot = (MGROUP_ROTATE*)child->trans;
-			TransformPoint (rot->ref, T);
-			TransformDirection (rot->axis, T, true);
+			auto &frame = VisualFrame(child->trans);
+			TransformPoint (frame.pivot, T);
+			TransformDirection (frame.direction, T, true);
 			} break;
 		case MGROUP_TRANSFORM::TRANSLATE: {
-			MGROUP_TRANSLATE *lin = (MGROUP_TRANSLATE*)child->trans;
-			TransformDirection (lin->shift, T, false);
+			TransformDirection (VisualFrame(child->trans).direction, T, false);
 			} break;
 		case MGROUP_TRANSFORM::SCALE: {
-			MGROUP_SCALE *scl = (MGROUP_SCALE*)child->trans;
-			TransformPoint (scl->ref, T);
+			TransformPoint (VisualFrame(child->trans).pivot, T);
 			// we can't transform anisotropic scaling vector
 			} break;
 		}
