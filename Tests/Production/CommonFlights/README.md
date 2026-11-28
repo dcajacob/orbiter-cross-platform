@@ -5,12 +5,13 @@ Use an empty SSD work directory and the prepared Linux data cache. This example 
 ```sh
 repo=/home/dan/GIT/orbiter-cross-platform
 cache="$repo/out"
-artifacts="$cache/common-linux-five-20261127"
+artifacts="$cache/common-linux-dxvk-cockpit-moon"
+stock="$cache/common-linux-five-20261127"
 work=$(mktemp -d /var/tmp/dan-builds/orbiter-five-replay.XXXXXXXX)
 export TMPDIR="$work"
 mkdir "$work/engine"
 tar -xzf "$artifacts/Orbiter-common-host-ubuntu26.04-amd64.tar.gz" -C "$work/engine"
-tar -xzf "$artifacts/Orbiter-common-stock-assets.tar.gz" -C "$work"
+tar -xzf "$stock/Orbiter-common-stock-assets.tar.gz" -C "$work"
 tar -xzf "$artifacts/flight-evidence.tar.gz" -C "$work" inputs
 git -C "$repo" archive codex/common-linux-five Tests/Production/CommonFlights Tests/Production/WaylandInput | tar -x -C "$work"
 suite="$work/Tests/Production/CommonFlights"
@@ -27,3 +28,14 @@ The normal matrix uses a 50 ms fixed simulation step, or 500 ms for stock Earth-
 The cockpit input looks down, holds the view, and commands both MFD mode changes and one HUD mode change at tick 30. The checks read the simulator mode transitions and compare actual display rectangles on the backbuffer at ticks 20 and 50. The ISS fixture approaches from seven metres. The arm fixture flies with one presentation per simulation tick, followed by a separate run displaying every fourth tick. The lunar scenario adds `TransitObserver.lua` to sample ground contact and position. Its stock flight recorder files are in the asset archive.
 
 The common branch includes the native D3D9 build helper, host and OpenGL fixes, and the exact flight inputs. The OpenGL/Vulkan simulator lineage is `9be3794a`. The D3D9 helper consumes the pinned renderer source from local branch `codex/dxvk-stock-cockpit-moon`, including live 3D cockpit displays and multi-body terrain. It compiles against the common simulator headers and generated SDK identifier. The runtime and SDK are paired by hash. See the kit instructions for manual launches and external add-on builds.
+
+For the D3D9 HUD-off control, use a second copy of the inputs so the primary VC replay stays intact. This check compares the HUD and both MFD rectangles on matched frames. It also checks the lunar terrain draws, the Brighton Beach mesh uploads and the landing frame.
+
+```sh
+mkdir "$work/hud-control"
+ln -s "$work/engine" "$work/assets" "$work/hud-control/"
+cp -r "$work/inputs" "$work/hud-control/inputs"
+cp "$suite/inputs/vc-hud-off.csv" "$work/hud-control/inputs/vc.csv"
+python3 "$suite/run_flights.py" --root "$work/hud-control" --cache "$cache" --output "$work/control-runs" d3d9 vc
+python3 "$suite/check_dxvk_views.py" --flights "$work/final/d3d9" --hud-off "$work/control-runs/d3d9/vc" --output "$work/dxvk-visual-checks.json"
+```
