@@ -17,8 +17,29 @@ from run_flights import CASES, fly
 
 TOUR = Path("Scenarios/2024 Edition/3 Minute Tour of Kennedy Space Center.scn")
 WING = (654, 545, 729, 590)
-RUNWAY = (500, 280, 567, 345)
-MARKINGS = (566, 193, 577, 211)
+FIN = (531, 207, 585, 238)
+WOOMERA = (614, 346, 652, 389)
+CASES_TO_CHECK = {"atlantis": (10, {"wing": WING}), "runway": (8, {"winglet": FIN}),
+                  "ksc-high": (152, {"runway_center": (699, 287, 712, 305)}),
+                  "woomera": (8, {"modeled_runway": WOOMERA})}
+OBSERVER = "11.8207 CAMERA SET Ground:GL-01S:40.00:Earth -80.54558 28.51255 9000.00"
+
+
+def high_tour_assets(source, destination):
+    # Only the observer changes. Keep the recorded DG position and attitude,
+    # scenario, surface tiles and all vessel systems identical to the stock tour.
+    shutil.copytree(source, destination)
+    recording = destination / "Flights" / TOUR.stem / "system.dat"
+    events = []
+    for line in recording.read_text().splitlines():
+        if " CAMERA SET " in line:
+            if line.startswith("11.8207 "):
+                events.append(OBSERVER)
+        else:
+            events.append(line)
+    if events.count(OBSERVER) != 1:
+        raise ValueError("Unexpected KSC tour recording")
+    recording.write_text("\n".join(events)+"\n")
 
 
 def scene_samples(folder):
@@ -38,7 +59,7 @@ def capture_time(folder, lane):
 
 
 def compare(case, lane, folders):
-    seconds = 10 if case == "atlantis" else 152
+    seconds, regions = CASES_TO_CHECK[case]
     frames = []
     for count, folder in zip((1, 4), folders):
         if scene_samples(folder) != (count, count) or not math.isclose(capture_time(folder, lane), seconds, abs_tol=1e-7):
@@ -47,7 +68,6 @@ def compare(case, lane, folders):
     if checksum(folders[0]/"flight-state.csv") != checksum(folders[1]/"flight-state.csv"):
         raise ValueError(f"Unmatched flight trajectories in {folders}")
     diff = ImageChops.difference(*frames)
-    regions = {"wing": WING} if case == "atlantis" else {"pavement_edge": RUNWAY, "markings": MARKINGS}
     metrics = {}
     for name, box in regions.items():
         patch = diff.crop(box)
@@ -56,6 +76,8 @@ def compare(case, lane, folders):
                          "mean_absolute_rgb_difference": sum(ImageStat.Stat(patch).mean)/3}
     if case == "atlantis" and metrics["wing"]["changed_pixels"] < 30:
         raise ValueError(f"{lane} did not change the sampled wing silhouette")
+    if case == "woomera" and metrics["modeled_runway"]["changed_pixels"] < 20:
+        raise ValueError(f"{lane} did not smooth the distant modeled runway")
     return {"seconds": seconds, "samples": [1, 4], "identical_trajectory": True, "regions": metrics}
 
 
@@ -68,25 +90,30 @@ def main():
     from flight_display import flight_display
     os.environ["ORBITER_COMMON_OBSERVER"] = str(args.root / "inputs/read_finalized_tick.so")
     CASES["atlantis"] = ("AtlantisGrapple.scn", ".05", 210, 1, 10, None)
-    CASES["ksc-tour"] = (str(args.root/"assets"/TOUR), ".1", 1528, 4, 152, None)
+    controls = args.output/"assets"
+    high_tour_assets(args.root/"assets", controls)
+    CASES["ksc-high"] = (str(controls/TOUR), ".1", 1528, 4, 152, None)
+    CASES["runway"] = ("Runway33Circuit.scn", ".05", 170, 1, 8, None)
+    woomera = Path(__file__).resolve().parent/"inputs/Woomera runway MSAA.scn"
+    CASES["woomera"] = (str(woomera), ".05", 164, 1, 8, None)
     for count in (1, 4):
         root = args.output / str(count)
         root.mkdir(parents=True)
-        for key in ("assets","engine"):
-            (root/key).symlink_to(args.root/key)
+        (root/"assets").symlink_to(controls)
+        (root/"engine").symlink_to(args.root/"engine")
         shutil.copytree(args.root/"inputs", root/"inputs")
         cfg = root/"inputs/flight.cfg"
         text = re.sub(r"^\s*SceneAntialias\s*=.*$", "", cfg.read_text(), flags=re.M | re.I)
         cfg.write_text(text.rstrip()+f"\nSceneAntialias = {count}\n")
         for lane in LANES:
             run = SimpleNamespace(root=root, cache=args.cache, output=root/"runs", renderer=lane, timeout=380, arm_stride=1)
-            for case in ("atlantis","ksc-tour"):
+            for case in CASES_TO_CHECK:
                 if not fly(run, flight_display, case):
                     raise RuntimeError(f"{case} failed on {lane} at {count} samples")
     results = {}
     for lane in LANES:
         results[lane] = {case: compare(case, lane, [args.output/str(n)/"runs"/lane/case for n in (1,4)])
-                         for case in ("atlantis","ksc-tour")}
+                         for case in CASES_TO_CHECK}
     (args.output/"results.json").write_text(json.dumps(results,indent=2)+"\n")
 
 

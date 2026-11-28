@@ -126,8 +126,9 @@ the effective sample count at startup. The launcher exposes the setting under
 **Flight settings → Video → Anti-aliasing**.
 
 The comparison flies Atlantis at 10 s and the stock **3 Minute Tour of Kennedy Space Center**
-at 152 s. It checks sample counts, original backbuffers and byte-identical flight
-traces. Use a new SSD output directory.
+at 152 s. The KSC observer is 9 km above the ground. It also captures the
+DG-S winglet at Runway 33 and Woomera’s modeled runway from 6.5 km altitude.
+It checks sample counts, original backbuffers and byte-identical flight traces. Use a new SSD output directory.
 
 ```sh
 python3 "$suite/check_msaa.py" --root "$work" --cache "$cache" --output "$work/msaa-controls"
