@@ -81,11 +81,15 @@ def fly(lane, args, assets, executable):
             # Restrict each flight to its own virtual controller, including when
             # several indistinguishable devices and saved profiles share a GPU.
             cmd = ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev",
-                   "--bind", args.output, args.output, "--tmpfs", "/dev/input", "--dev-bind", stick.node, stick.node,
+                   "--bind", args.output, args.output, "--bind", seat.runtime, seat.runtime,
+                   "--tmpfs", "/dev/input", "--dev-bind", stick.node, stick.node,
                    "--", engine / "orbiter-production", "--graphics", lane, "--assets", assets,
                    "--modules", engine / "NativeModules", "--data", args.cache / "native-celestial-data",
                    "--planets", args.cache / "archive-data", "--config", cfg, "--scenario", scenario,
-                   "--fixed-step", ".05", "--capture-time", "80", "--run", "--evidence", path]
+                   "--fixed-step", ".05", "--run", "--evidence", path]
+            # The OpenGL scene readback is reserved for exact-tick 1280x720 replays.
+            if lane != "opengl":
+                cmd.extend(["--capture-time", "80"])
             proc = subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log)
             try:
                 deadline = time.monotonic() + 720

@@ -78,3 +78,7 @@ cockpit camera motion, mapped keys and hotplug. The second routes the stock
 DG-S runway circuit's pitch, roll, yaw and throttle demands through each
 renderer’s live joystick polling. Its script operates the landing gear and
 wheel brakes. Each flight uses its own private Wayland seat and event device.
+
+When building a kit for a saved setup, pass `--joystick-profile` to
+`package_linux_kit.py`. Its `fly` entry point uses the included mapping by
+default. Set `ORBITER_CONFIG` to an existing config path to use its own sidecar.

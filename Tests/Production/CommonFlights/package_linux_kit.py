@@ -21,6 +21,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--sdl-library", type=Path, help="SDL3 built for the target distribution")
     parser.add_argument("--sdl-license", type=Path)
+    parser.add_argument("--joystick-profile", type=Path,
+                        help="Include this saved Launchpad joystick profile beside the default flight config")
     args = parser.parse_args()
     distro = platform.freedesktop_os_release()
     if distro["ID"] != "ubuntu":
@@ -54,6 +56,8 @@ def main():
     shutil.copy2(args.sdl_license or sdl / "share/doc/libsdl3-0/copyright", license_dir / "SDL3.txt")
     shutil.copy2(args.dxvk_license, license_dir / "DXVK.txt")
     shutil.copy2(args.common / "inputs/flight.cfg", stage / "flight.cfg")
+    if args.joystick_profile:
+        shutil.copyfile(args.joystick_profile, stage / "flight.cfg.joystick")
     wrapper = stage / "fly"
     wrapper.write_text("""#!/bin/sh
 set -eu
@@ -71,7 +75,7 @@ shift 2
 export LD_LIBRARY_PATH="$runtime:$runtime/lib:$runtime/NativeModules/Plugin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$runtime/orbiter-production" --graphics "$renderer" --scenario "$scenario" \\
   --assets "$ORBITER_ASSETS" --data "$ORBITER_CELESTIAL_DATA" --planets "$ORBITER_PLANETS" \\
-  --config "$runtime/flight.cfg" --modules "$runtime/NativeModules" "$@"
+  --config "${ORBITER_CONFIG:-$runtime/flight.cfg}" --modules "$runtime/NativeModules" "$@"
 """)
     wrapper.chmod(0o755)
     hashes = {p.relative_to(stage).as_posix(): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
