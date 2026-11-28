@@ -39,3 +39,14 @@ cp "$suite/inputs/vc-hud-off.csv" "$work/hud-control/inputs/vc.csv"
 python3 "$suite/run_flights.py" --root "$work/hud-control" --cache "$cache" --output "$work/control-runs" d3d9 vc
 python3 "$suite/check_dxvk_views.py" --flights "$work/final/d3d9" --hud-off "$work/control-runs/d3d9/vc" --output "$work/dxvk-visual-checks.json"
 ```
+
+The D3D9 dialog flight uses a private Wayland seat and a read-only Lua observer.
+Run the following with an empty output path and the native input fixture in
+the cache. The test uses the real F3 vessel list and the Atlantis RMS buttons.
+It retains selected-vessel and attachment telemetry, backbuffers, and the
+compositor's event log.
+
+```sh
+python3 "$suite/check_dialog_flight.py" --engine "$work/engine" \
+  --assets "$work/assets" --cache "$cache" --output "$work/dialogs"
+```

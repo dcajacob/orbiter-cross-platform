@@ -1380,7 +1380,6 @@ int main(int argc,char** argv) {
         if(graphics!="opengl" && graphics!="vulkan" && graphics!="d3d9")
             throw std::runtime_error("Unknown graphics client: "+graphics);
         const bool directCockpit = graphics != "opengl";
-        const bool guiOverlay = graphics != "d3d9";
         const char* graphicsPath = graphics == "vulkan" ? "Graphics/VulkanClient.so" :
             graphics == "d3d9" ? "Graphics/D3D9Client.so" : "Graphics/OGLClient.so";
         std::srand(0);SeedRandom(0);
@@ -1463,18 +1462,14 @@ int main(int argc,char** argv) {
                 if(application.reloadPending) {if(!std::filesystem::is_regular_file(save)){std::cerr<<"No saved scenario exists: "<<save<<'\n';application.reloadPending=false;}else{scenario=save;reload=true;break;}}
                 if(input.width>0 && input.height>0) {
 #ifdef ORBITER_NATIVE_COCKPIT
-                    if(guiOverlay) {
-                        application.render.graphics->NewGuiFrame();
-                        BeginCockpitGuiFrame();
-                    }
+                    application.render.graphics->NewGuiFrame();
+                    BeginCockpitGuiFrame();
 #endif
                     application.render.paused=!application.running;application.render.graphics->Status(application.Status());application.render.graphics->Render();
 #ifdef ORBITER_NATIVE_COCKPIT
                     if(directCockpit && application.render.camera->IsInternal()) application.cockpit->Render();
-                    if(guiOverlay) {
-                        application.cockpit->Draw();
-                        application.render.graphics->RenderGui();
-                    }
+                    application.cockpit->Draw();
+                    application.render.graphics->RenderGui();
 #endif
                     if(!application.render.graphics->Present())throw std::runtime_error("Native frame presentation failed");++presented;
                 } else std::this_thread::sleep_for(std::chrono::milliseconds(10));
