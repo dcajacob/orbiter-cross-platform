@@ -25,7 +25,7 @@ def main():
     distro = platform.freedesktop_os_release()
     if distro["ID"] != "ubuntu":
         parser.error("The common Linux packages currently target Ubuntu.")
-    target = "ubuntu" + distro["VERSION_ID"] + "-amd64"
+    platform_tag = "ubuntu" + distro["VERSION_ID"] + "-amd64"
     args.output.mkdir(parents=True, exist_ok=True)
     stage = args.output / "runtime-stage"
     stage.mkdir()
@@ -75,7 +75,7 @@ exec "$runtime/orbiter-production" --graphics "$renderer" --scenario "$scenario"
 """)
     wrapper.chmod(0o755)
     hashes = {p.relative_to(stage).as_posix(): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
-    name = f"Orbiter-common-host-{target}.tar.gz"
+    name = f"Orbiter-common-host-{platform_tag}.tar.gz"
     meta = {"source": commit, "platform": "linux", "arch": "x86_64", "configuration": "Release",
             "distribution": distro["PRETTY_NAME"], "native_build": native_build, "abi": abi, "files": hashes}
     (stage / "runtime.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -86,7 +86,7 @@ exec "$runtime/orbiter-production" --graphics "$renderer" --scenario "$scenario"
     lock = args.output / "package-lock.json"
     lock.write_text(json.dumps({name: {**{k: meta[k] for k in ("source", "platform", "arch", "native_build", "abi")},
                                       "sha256": digest(bundle)}}, indent=2) + "\n")
-    sdk = args.output / f"Orbiter-common-vessel-SDK-{target}.zip"
+    sdk = args.output / f"Orbiter-common-vessel-SDK-{platform_tag}.zip"
     subprocess.run(["python3", args.packager / "build.py", "--package", bundle, "--output", sdk,
                     "--source-repository", source, "--package-lock", lock], check=True)
     print(bundle, digest(bundle))
