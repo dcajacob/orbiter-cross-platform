@@ -49,6 +49,7 @@ public:
 	inline int GetStencilDepth() const { return stencilDepth; }
 
 	inline VECTOR3 GetBgColour() const { return bg_rgba; }
+    float DaySkyWeight() const { return daySkyWeight; }
 	// ambient background colour
 
 	inline const int ViewW() const { return viewW; }
@@ -146,6 +147,7 @@ private:
 	double particleUpdateTime;
 
 	OGLLight *light=nullptr;          // only one for now
+	float daySkyWeight = 0;
 	VECTOR3 bg_rgba;          // ambient background colour
 	bool locallight;           // enable local light sources
 	bool surfLabelsActive;     // v.2 surface labels activated?

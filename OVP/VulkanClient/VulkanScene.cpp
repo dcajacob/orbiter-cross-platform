@@ -260,6 +260,7 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     sky_ = SDL_CreateGPUGraphicsPipeline(device_, &sky);
     Require(sky_ != nullptr, "Create Vulkan atmosphere pipeline");
     opaque_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Opaque);
+    hud_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::CockpitHud);
     translucent_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Translucent);
     shadow_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Shadow);
     const auto receiver = shader(Terrain_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
@@ -299,7 +300,8 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
 {
     const bool decal = kind == DrawPass::Pavement || kind == DrawPass::PavementShadow;
     const bool projected = kind == DrawPass::GroundShadow || kind == DrawPass::PavementShadow;
-    const bool blend = kind == DrawPass::EffectAlpha || kind == DrawPass::EffectAdd || decal || projected || kind == DrawPass::Translucent || kind == DrawPass::Shadow;
+    const bool additive = kind == DrawPass::EffectAdd || kind == DrawPass::CockpitHud;
+    const bool blend = kind == DrawPass::EffectAlpha || additive || decal || projected || kind == DrawPass::Translucent || kind == DrawPass::Shadow;
     SDL_GPUVertexBufferDescription buffer{};
     buffer.pitch = sizeof(Vertex);
     const SDL_GPUVertexAttribute attributes[] = {
@@ -311,7 +313,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
     target.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     target.blend_state.enable_blend = blend;
     target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    target.blend_state.dst_color_blendfactor = kind == DrawPass::EffectAdd ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    target.blend_state.dst_color_blendfactor = additive ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
@@ -325,7 +327,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     // Stock ship panels supply separate front and back faces at the same positions.
-    const bool ship = kind == DrawPass::Opaque || kind == DrawPass::Translucent;
+    const bool ship = kind == DrawPass::Opaque || kind == DrawPass::Translucent || kind == DrawPass::CockpitHud;
     info.rasterizer_state.cull_mode = ship ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE;
     info.depth_stencil_state.enable_depth_test = true;
@@ -1050,8 +1052,8 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         SDL_PushGPUFragmentUniformData(commands, 0, &shade, sizeof(shade));
         SDL_DrawGPUIndexedPrimitives(pass, ship.shadowIndexCount, 1, 0, 0, 0);
     }
-    for (auto kind : {DrawPass::Opaque, DrawPass::Translucent}) {
-        SDL_BindGPUGraphicsPipeline(pass, kind == DrawPass::Opaque ? opaque_ : translucent_);
+    for (auto kind : {DrawPass::Opaque, DrawPass::Translucent, DrawPass::CockpitHud}) {
+        SDL_BindGPUGraphicsPipeline(pass, kind == DrawPass::Opaque ? opaque_ : kind == DrawPass::CockpitHud ? hud_ : translucent_);
         SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
         SDL_PushGPUFragmentUniformData(commands, 1, &groundLights, sizeof(groundLights));
         for (const auto& entry : bases_) DrawMesh(pass, commands, entry.second.mesh, kind);
@@ -1262,6 +1264,7 @@ void Scene::Close() noexcept
     sky_ = nullptr;
     if (terrain_) SDL_ReleaseGPUGraphicsPipeline(device_, terrain_);
     if (opaque_) SDL_ReleaseGPUGraphicsPipeline(device_, opaque_);
+    if (hud_) SDL_ReleaseGPUGraphicsPipeline(device_, hud_);
     if (translucent_) SDL_ReleaseGPUGraphicsPipeline(device_, translucent_);
     if (shadow_) SDL_ReleaseGPUGraphicsPipeline(device_, shadow_);
     if (claimed_) SDL_ReleaseWindowFromGPUDevice(device_, window_);
@@ -1269,7 +1272,7 @@ void Scene::Close() noexcept
     device_ = nullptr;
     depth_ = nullptr;
     sampler_ = vesselSampler_ = terrainSampler_ = nullptr;
-    terrain_ = opaque_ = translucent_ = shadow_ = nullptr;
+    terrain_ = opaque_ = translucent_ = hud_ = shadow_ = nullptr;
     claimed_ = false;
 }
 

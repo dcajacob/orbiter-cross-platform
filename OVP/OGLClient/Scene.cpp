@@ -24,6 +24,7 @@
 #include "OGLCamera.h"
 #include "OGLMesh.h"
 #include "VPlanet.h"
+#include "HazeMgr.h"
 #include "VVessel.h"
 #include "VBase.h"
 #include "Particle.h"
@@ -396,6 +397,7 @@ void Scene::Render (bool cockpitOverlay)
 	// Clear the viewport
     glClearColor(bgcol.x, bgcol.y, bgcol.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    daySkyWeight = HazeManager::RenderDaySky(cam);
 
 	//if (FAILED (dev->BeginScene ())) return;
 

@@ -3,7 +3,7 @@
 layout(set=3,binding=0,std140) uniform Atmosphere {
     vec4 eyeRadius;
     vec4 sunlight;
-    vec4 right, up, forward, clouds, cloudWindow, haze, fog, orbital;
+    vec4 right, up, forward, clouds, cloudWindow, haze, fog, orbital, dayBase, dayHaze;
 } air;
 #include "OrbitalEarth.inc"
 vec3 aerialColor(vec3 ray, float distanceKm, vec3 background) {

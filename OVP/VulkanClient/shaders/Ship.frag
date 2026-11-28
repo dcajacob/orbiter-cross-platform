@@ -27,19 +27,12 @@ void main() {
         return;
     }
     if (cockpit < -0.5) {
-        float ink = max(max(texel.r, texel.g), texel.b);
-        vec2 px = max(fwidth(texcoord), 1.0 / vec2(textureSize(skin, 0)));
-        vec3 surround = max(max(texture(skin,texcoord + vec2(px.x,0)).rgb, texture(skin,texcoord - vec2(px.x,0)).rgb),
-                            max(texture(skin,texcoord + vec2(0,px.y)).rgb, texture(skin,texcoord - vec2(0,px.y)).rgb));
-        float coverage = max(ink, 0.72 * max(max(surround.r, surround.g), surround.b));
-        if (coverage < 0.005) discard;
-        color = vec4(texel.rgb / coverage, coverage);
+        color = vec4(texel.rgb, 1.0);
         return;
     }
     float alpha = texel.a * material.diffuse.a;
     if (cockpit == 2.0) {
-        float grazing = pow(1.0 - abs(dot(normalize(surfaceNormal), normalize(toEye))), 5.0);
-        color = vec4(material.diffuse.rgb * 0.06, alpha * (0.20 + 0.45 * grazing));
+        color = vec4(material.diffuse.rgb, alpha);
         return;
     }
     if (alpha < 0.01) discard;

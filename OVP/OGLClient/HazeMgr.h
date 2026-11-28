@@ -20,6 +20,8 @@
 #include "OGLClient.h"
 #include "VertexBuffer.h"
 
+namespace orbiter::graphics { struct OrbitalAppearance; }
+
 #define HORIZON_NSEG 128  // number of mesh segments
 
 class vPlanet;
@@ -30,10 +32,13 @@ public:
 
 	static void GlobalInit ();
 	static void GlobalExit ();
+    static float RenderDaySky(OGLCamera *camera);
 
 	void Render (OGLCamera *c, glm::mat4 &wmat, bool dual = false);
 
 private:
+    static void DrawSky(OGLCamera*, const VECTOR3&, const VECTOR3&, double,
+                        const orbiter::graphics::OrbitalAppearance&);
 	OBJHANDLE obj;
 	bool isEarth = false;
 	const vPlanet *vp;

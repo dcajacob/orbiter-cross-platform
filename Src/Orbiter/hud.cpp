@@ -211,7 +211,6 @@ void HUD::Resize (bool isVC)
 		VCcnt.Set (cnt.x, cnt.y, cnt.z);
 		VCscale = spec.H / pane->GetVC()->GetHUDParams()->size;
 		spec.Markersize = 6+(10*HRES05)/128;
-		boxx = fW*3;
 		h = 4+(8*HRES05)/128;
 	} else {
 		HRES05 = (spec.W = pane->W)/2;
@@ -232,18 +231,11 @@ void HUD::Resize (bool isVC)
 	font2 = gc->clbkCreateFont(-(h*2)/3, false, "Arial");
 
 	if (bVC) {
-		SURFHANDLE hudsurf = pane->GetVC()->GetHUDSurf();
-		oapi::CockpitClient *gc = orbiter::production::CockpitGraphicsClient();
-		if (gc) {
-			oapi::Sketchpad *skp = gc->clbkGetSketchpad (hudsurf);
-			if (skp) {
-				skp->SetFont (font);
-				oapi::UInt32 charsize = skp->GetCharSize();
-				fW = orbiter::production::CockpitHighWord(charsize);
-				fH = orbiter::production::CockpitLowWord(charsize);
-				gc->clbkReleaseSketchpad (skp);
-			}
-		}
+		// The VC projects a square HUD texture onto the combiner. Lay out its
+		// fixed-pitch cells in texture pixels, independent of window font metrics.
+		fH = h;
+		fW = (3*h+2)/5;
+		boxx = 3*fW;
 	}
 
 	// Precompute mesh render parameters

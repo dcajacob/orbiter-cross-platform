@@ -1,5 +1,6 @@
 // Licensed under the MIT License
 #include "OrbiterScene.h"
+#include "../OGLClient/CockpitGlass.h"
 #include "OrbiterPlanetData.h"
 
 #include <algorithm>
@@ -269,11 +270,13 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
                 material.emission = {mat->emissive.r, mat->emissive.g, mat->emissive.b, 0};
             }
         }
-        if (dgCockpit) {
+        if (dgCockpit && orbiter::graphics::DeltaGliderGlass(materialIndex,material.diffuse,material.emission)) {
+            material.ambient[3] = 2.0f;
+        } else if (dgCockpit) {
             const bool backlit = materialIndex == 0 || materialIndex == 11 || materialIndex == 17
                 || materialIndex == 18 || materialIndex == 28;
             for (unsigned c = 0; c < 3; ++c) material.emission[c] *= backlit ? 0.85f : 0.045f;
-            material.ambient[3] = (materialIndex == 23 || materialIndex == 25) ? 2.0f : 1.0f;
+            material.ambient[3] = 1.0f;
             if (materials == 31 && materialIndex == 30) {
                 // Faceplate markings follow the DG's stock legend rheostat.
                 if (const auto* lamp = oapiMeshMaterial(mesh, 11))
@@ -297,7 +300,7 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
         }
         const auto startVertex = unsigned(ship.vertices.size());
         groups[firstGroup + i] = {startVertex, group->nVtx};
-        const auto pass = surfacePass.value_or(material.diffuse[3] < 0.999f ? DrawPass::Translucent : DrawPass::Opaque);
+        const auto pass = instrument && display->hud ? DrawPass::CockpitHud : surfacePass.value_or(material.diffuse[3] < 0.999f ? DrawPass::Translucent : DrawPass::Opaque);
         ship.groups.push_back({unsigned(ship.indices.size()), group->nIdx, gpuTexture, material, pass, !instrument && !surfacePass && !(group->UsrFlag & 1)});
         for (unsigned j = 0; j < group->nVtx; ++j) {
             const auto& v = group->Vtx[j];

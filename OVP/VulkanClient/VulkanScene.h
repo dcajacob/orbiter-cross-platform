@@ -58,7 +58,7 @@ struct MaterialUniform {
     std::array<float, 4> specular{}; // RGB reflectance and Orbiter specular power
 };
 
-enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, EffectAlpha, EffectAdd, ShadowOnly };
+enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, CockpitHud, EffectAlpha, EffectAdd, ShadowOnly };
 
 struct Group {
     unsigned firstIndex;
@@ -260,6 +260,7 @@ private:
     SDL_GPUGraphicsPipeline* terrain_ = nullptr;
     SDL_GPUGraphicsPipeline* opaque_ = nullptr;
     SDL_GPUGraphicsPipeline* translucent_ = nullptr;
+    SDL_GPUGraphicsPipeline* hud_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_ = nullptr;
     SDL_GPUTextureFormat depthFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;

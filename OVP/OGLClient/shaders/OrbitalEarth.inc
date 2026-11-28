@@ -35,6 +35,15 @@ vec4 earthAir(vec4 eye, vec3 sun, vec3 ray, float distanceKm, vec3 background) {
                 1.0-min(transmission.x,min(transmission.y,transmission.z)));
 }
 
+// The Vulkan optical column controls how much of OpenGL's horizon haze is
+// visible. Its red channel stays sensitive to the long grazing path after
+// the blue channel saturates. These display-space levels fit the stock
+// daylight sky ramp; Rayleigh/Mie density and solar angle still come from earthAir.
+vec3 earthDaySky(vec3 scatter, vec4 base, vec4 haze) {
+    float veil = 0.82*haze.a*smoothstep(0.06,0.65,scatter.r);
+    return mix(base.rgb,haze.rgb,veil);
+}
+
 // OpenGL's projected inner haze ring (HazeManager). Intersect the eye ray
 // with the plane of the tangent circle; Horizon.dds has a quadratic opacity ramp.
 vec4 earthDiscHaze(vec4 eye, vec3 sun, vec3 ray, vec4 haze, float extent) {

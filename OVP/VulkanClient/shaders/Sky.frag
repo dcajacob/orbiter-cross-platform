@@ -8,7 +8,11 @@ layout(location=0) out vec4 color;
 void main() {
     vec3 ray = normalize(air.forward.xyz + screen.x*air.right.xyz + screen.y*air.up.xyz);
     vec3 sky = vec3(0);
-    if (air.orbital.x < 1.0) sky = cloudView(ray,1e10,aerialColor(ray,1e10,vec3(0)));
+    if (air.orbital.x < 1.0) {
+        sky = aerialColor(ray,1e10,vec3(0));
+        sky = mix(sky,earthDaySky(sky,air.dayBase,air.dayHaze),air.dayBase.a);
+        sky = cloudView(ray,1e10,sky);
+    }
     if (air.orbital.x > 0.0 && dot(air.eyeRadius.xyz,ray)<0.0) {
         vec3 edge = vec3(0);
         if (air.haze.w>0.0)

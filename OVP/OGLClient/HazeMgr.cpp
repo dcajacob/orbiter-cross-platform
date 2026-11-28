@@ -16,6 +16,7 @@
 #include "glad.h"
 #include "HazeMgr.h"
 #include "VPlanet.h"
+#include "Scene.h"
 #include "Texture.h"
 #include "OGLCamera.h"
 #include "Renderer.h"
@@ -121,6 +122,58 @@ void HazeManager::GlobalInit ()
 	hazeShader = Renderer::GetShader("Haze");
 }
 
+float HazeManager::RenderDaySky(OGLCamera *c)
+{
+    const auto body = c->GetProxyBody();
+    if (!body || !VBA || !oapiPlanetHasAtmosphere(body) ||
+        !*static_cast<const bool*>(g_client->GetConfigParam(CFGPRM_ATMHAZE))) return 0;
+    char name[64]{};
+    oapiGetObjectName(body,name,sizeof(name));
+    if (std::string_view(name)!="Earth") return 0;
+    VECTOR3 center;
+    oapiGetGlobalPos(body,&center);
+    const VECTOR3 eye = *c->GetGPos()-center, sun = unit(-center);
+    const double radius = oapiGetSize(body);
+    const auto air = orbiter::graphics::EarthAppearance(body,radius,length(eye)-radius,
+        dotp(unit(eye),sun),true,false);
+    if (air.dayBase[3]>0) DrawSky(c,eye,sun,radius,air);
+    return air.dayBase[3];
+}
+
+void HazeManager::DrawSky(OGLCamera *c, const VECTOR3& eye, const VECTOR3& sun, double rad,
+                          const orbiter::graphics::OrbitalAppearance& orbit)
+{
+    auto* limb = Renderer::GetShader("OrbitalLimb");
+    const auto vec = [](VECTOR3 v) {return glm::vec3(v.x,v.y,v.z);};
+    MATRIX3 camera;
+    oapiCameraRotationMatrix(&camera);
+    const double tanY = c->GetTanAp(), tanX = tanY*c->GetWidth()/c->GetHeight();
+    Renderer::Bind(limb);
+    limb->SetVec4("eye",{float(eye.x*.001),float(eye.y*.001),float(eye.z*.001),float(rad*.001)});
+    limb->SetVec3("sun",vec(sun));
+    limb->SetVec3("cameraRight",vec(mul(camera,_V(tanX,0,0))));
+    limb->SetVec3("cameraUp",vec(mul(camera,_V(0,tanY,0))));
+    limb->SetVec3("cameraForward",vec(mul(camera,_V(0,0,1))));
+    const auto set4 = [&](const char* name,const std::array<float,4>& v) {
+        limb->SetVec4(name,{v[0],v[1],v[2],v[3]});
+    };
+    set4("dayBase",orbit.dayBase);
+    set4("dayHaze",orbit.dayHaze);
+    set4("haze",orbit.haze);
+    limb->SetFloat("extent",orbit.parameters[1]);
+    limb->SetFloat("weight",orbit.parameters[0]);
+    Renderer::PushBool(Renderer::DEPTH_TEST,false);
+    Renderer::PushBool(Renderer::CULL_FACE,false);
+    Renderer::PushBool(Renderer::BLEND,true);
+    VBA->Bind();
+    glDrawArrays(GL_TRIANGLES,0,3);
+    VBA->UnBind();
+    Renderer::PopBool();
+    Renderer::PopBool();
+    Renderer::PopBool();
+    Renderer::Unbind(limb);
+}
+
 void HazeManager::Render (OGLCamera *c, glm::mat4 &wmat, bool dual)
 {
 	glm::mat4 imat(0);
@@ -141,36 +194,15 @@ void HazeManager::Render (OGLCamera *c, glm::mat4 &wmat, bool dual)
         const VECTOR3 sun = unit(-center);
         orbit = orbiter::graphics::EarthAppearance(obj,rad,length(eye)-rad,dotp(unit(eye),sun),true,false);
         if (dual && orbit.parameters[0]>0) {
-            auto* limb = Renderer::GetShader("OrbitalLimb");
-            const auto vec = [](VECTOR3 v) {return glm::vec3(v.x,v.y,v.z);};
-            MATRIX3 camera;
-            oapiCameraRotationMatrix(&camera);
-            const double tanY = c->GetTanAp(), tanX = tanY*c->GetWidth()/c->GetHeight();
-            Renderer::Bind(limb);
-            limb->SetVec4("eye",{float(eye.x*.001),float(eye.y*.001),float(eye.z*.001),float(rad*.001)});
-            limb->SetVec3("sun",vec(sun));
-            limb->SetVec3("cameraRight",vec(mul(camera,_V(tanX,0,0))));
-            limb->SetVec3("cameraUp",vec(mul(camera,_V(0,tanY,0))));
-            limb->SetVec3("cameraForward",vec(mul(camera,_V(0,0,1))));
-            const auto& h = orbit.haze;
-            limb->SetVec4("haze",{h[0],h[1],h[2],h[3]});
-            limb->SetFloat("extent",orbit.parameters[1]);
-            limb->SetFloat("weight",orbit.parameters[0]);
-            Renderer::PushBool(Renderer::DEPTH_TEST,false);
-            Renderer::PushBool(Renderer::CULL_FACE,false);
-            Renderer::PushBool(Renderer::BLEND,true);
-            VBA->Bind();
-            glDrawArrays(GL_TRIANGLES,0,3);
-            VBA->UnBind();
-            Renderer::PopBool();
-            Renderer::PopBool();
-            Renderer::PopBool();
-            Renderer::Unbind(limb);
+            DrawSky(c,eye,sun,rad,orbit);
         }
     }
 
 	alpha = dens0 * std::min (1.0, (cdist-1.0)*200.0);
-	if (!dual) alpha = 1.0-alpha;
+	if (!dual) {
+        alpha = 1.0-alpha;
+        if (isEarth) alpha *= 1.0-g_client->GetScene()->DaySkyWeight();
+    }
 	if (alpha <= 0.0) return;  // nothing to do
 	alpha = std::min(alpha,1.0);
 
