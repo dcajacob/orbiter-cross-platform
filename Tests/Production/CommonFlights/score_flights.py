@@ -143,6 +143,8 @@ def main():
     report["local_lights_enabled"] = True
     config_hash = hashlib.sha256(config).hexdigest()
     report["particles_enabled"] = True
+    sdk_relative = Path("native-sdk/OrbiterNativeBuild.h")
+    expected_sdk = hashlib.sha256((root / "engine" / sdk_relative).read_bytes()).hexdigest()
     scenario_hashes = {case: set() for case in FLIGHTS}
     for lane in LANES:
         run = root / "final" / lane
@@ -156,7 +158,7 @@ def main():
             assert "--isolated-renderer-random" in cmd
             assert json.loads((run/case/"numerics.json").read_text())["renderer_random"] == "isolated-msvc-lcg32"
             host_hashes.add(hashes[cmd[0]])
-            sdk_hashes.add(hashes[str(root/"engine/native-sdk/OrbiterNativeBuild.h")])
+            sdk_hashes.add(hashes[str(Path(cmd[0]).parent / sdk_relative)])
             module_hashes.update(v for p,v in hashes.items() if "/NativeModules/Graphics/" in p)
             configs.add(hashes[cmd[cmd.index("--config")+1]])
             scenario_hashes[case].add(hashes[cmd[cmd.index("--scenario")+1]])
@@ -187,7 +189,7 @@ def main():
         if lane != "vulkan":
             report["flight_state_vs_vulkan"][lane] = {
                 case:compare_traces(run/case/"flight-state.csv", root/"final/vulkan"/case/"flight-state.csv") for case in FLIGHTS}
-    if len(host_hashes) != 1 or len(sdk_hashes) != 1 or configs != {config_hash} or any(len(s)!=1 for k,s in scenario_hashes.items() if k!="iss-reopen"):
+    if len(host_hashes) != 1 or sdk_hashes != {expected_sdk} or configs != {config_hash} or any(len(s)!=1 for k,s in scenario_hashes.items() if k!="iss-reopen"):
         raise ValueError("Host, SDK or initial scenario inputs differ")
     reference = report["lanes"]["vulkan"]["atlantis"]["hull_sample"]
     for lane in LANES:
