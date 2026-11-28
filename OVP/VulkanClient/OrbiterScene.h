@@ -145,7 +145,7 @@ private:
         std::filesystem::path archive;
         double radius;
         std::unique_ptr<RunwayTerrain> tiles;
-        bool resolved = false;
+        bool resolved = false, cloudsChecked = false;
     };
     std::vector<SurfaceBody> bodies_;
     OBJHANDLE activeBody_ = nullptr;

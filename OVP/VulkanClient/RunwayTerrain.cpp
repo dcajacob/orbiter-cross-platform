@@ -1,5 +1,6 @@
 // Licensed under the MIT License
 #include "RunwayTerrain.h"
+#include "OrbiterPlanetData.h"
 #include "ZTreeMgr.h"
 #ifndef _WIN32
 #include "Production/NativeInterpreterSdk.h"
@@ -612,6 +613,11 @@ BodyView RunwayTerrain::View(unsigned width, unsigned height) const
     view.ground = local_;
     const auto sun = body.ToLocal(SunPosition());
     view.sun = Scale(sun, 1.0 / std::sqrt(Dot(sun, sun)));
+    if (*static_cast<const bool*>(oapiGetObjectParam(body_, OBJPRM_PLANET_HASCLOUDS))) {
+        view.cloudAltitude = *static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDALT));
+        view.cloudRotation = *static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDROTATION));
+        view.cloudShadow = 1.0 - *static_cast<const float*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDSHADOWCOL));
+    }
     view.radius = radius_;
     view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - radius_;
     view.vertical = 1.0 / std::tan(oapiCameraAperture());

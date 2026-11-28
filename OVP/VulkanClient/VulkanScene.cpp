@@ -181,6 +181,10 @@ void Scene::Open(SDL_Window* window, bool trace)
     Require(std::string(SDL_GetGPUDeviceDriver(device_)) == "vulkan", "Select Vulkan driver");
     Require(SDL_ClaimWindowForGPUDevice(device_, window_), "Create Vulkan swapchain");
     claimed_ = true;
+    TextureData transparent;
+    transparent.width = transparent.height = 1;
+    transparent.pixels = {0, 0, 0, 0};
+    emptyCloud_ = UploadTexture(transparent);
 
     SDL_GPUSamplerCreateInfo sampler{};
     sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -214,10 +218,10 @@ void Scene::Open(SDL_Window* window, bool trace)
     };
     const auto vertex = shader(Ship_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
-    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     terrain_ = CreatePipeline(vertex.get(), surface.get(), DrawPass::Terrain);
     const auto skyVertex = shader(Sky_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    const auto skyFragment = shader(Sky_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+    const auto skyFragment = shader(Sky_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     SDL_GPUColorTargetDescription skyColor{};
     skyColor.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     SDL_GPUGraphicsPipelineCreateInfo sky{};
@@ -409,7 +413,8 @@ SDL_GPUTexture* Scene::UploadTexture(const TextureData& texture, bool completeMi
     // Many stock skins contain only a BC-compressed base level. BC images
     // cannot be render targets. Preserve the supplied levels and filter the
     // missing tail once on upload into a renderable RGBA texture.
-    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.format = texture.format == SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM
+        ? SDL_GPU_TEXTUREFORMAT_R8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
     info.num_levels = levels;
     auto* chain = SDL_CreateGPUTexture(device_, &info);
@@ -624,6 +629,18 @@ void Scene::Release(GroundTile& tile) noexcept
     if (tile.texture) SDL_ReleaseGPUTexture(device_, tile.texture);
 }
 
+void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud)
+{
+    cloudMaps_.emplace(body, UploadTexture(cloud, true));
+}
+
+void Scene::BindCloudMap(SDL_GPURenderPass* pass, OBJHANDLE body, unsigned slot)
+{
+    const auto it = cloudMaps_.find(body);
+    const SDL_GPUTextureSamplerBinding binding{it == cloudMaps_.end() ? emptyCloud_ : it->second, sampler_};
+    SDL_BindGPUFragmentSamplers(pass, slot, &binding, 1);
+}
+
 void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& mesh)
 {
     auto& tile = terrainTiles_[body].try_emplace(key).first->second;
@@ -812,7 +829,7 @@ void Scene::ShutdownGui()
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4]; };
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; };
 AirUniform Atmosphere(const BodyView& view)
 {
     AirUniform air{};
@@ -824,6 +841,10 @@ AirUniform Atmosphere(const BodyView& view)
         air.forward[i] = float(view.camera.axes[2].data[i]);
     }
     air.eye[3] = float(view.radius * 0.001);
+    air.clouds[0] = float(view.cloudAltitude * 0.001);
+    air.clouds[1] = float(std::cos(view.cloudRotation));
+    air.clouds[2] = float(std::sin(view.cloudRotation));
+    air.clouds[3] = float(view.cloudShadow);
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
@@ -832,6 +853,7 @@ AirUniform Atmosphere(const BodyView& view)
 void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, const BodyView& view)
 {
     SDL_BindGPUGraphicsPipeline(pass, terrain_);
+    BindCloudMap(pass, view.body, 1);
     // The view translation is evaluated in double before the GPU sees it.
     // Neighbouring patches meet in body-fixed coordinates at every altitude.
     SceneUniform bodyProjection{};
@@ -976,6 +998,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         if (kind == DrawPass::Opaque) {
             // The sky supplies the background for translucent vessel materials.
             SDL_BindGPUGraphicsPipeline(pass, sky_);
+            BindCloudMap(pass, view.body, 0);
             SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         }
@@ -1057,6 +1080,8 @@ void Scene::ClearMesh() noexcept
     ClearPanel();
     ClearGround();
     while (!ships_.empty()) RemoveShip(ships_.begin()->first);
+    for (const auto& entry : cloudMaps_) SDL_ReleaseGPUTexture(device_, entry.second);
+    cloudMaps_.clear();
 }
 
 void Scene::ClearGround() noexcept
@@ -1118,6 +1143,8 @@ void Scene::Close() noexcept
 #endif
     capture_.clear();
     ClearMesh();
+    if (emptyCloud_) SDL_ReleaseGPUTexture(device_, emptyCloud_);
+    emptyCloud_ = nullptr;
     for (auto& pipeline : panelPipeline_) {
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline);
         pipeline = nullptr;

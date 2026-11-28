@@ -1,5 +1,6 @@
 // Licensed under the MIT License
 #include "OrbiterScene.h"
+#include "OrbiterPlanetData.h"
 
 #include <algorithm>
 #include <cmath>
@@ -318,8 +319,9 @@ void OrbiterScene::OpenWorld(const SurfaceArchive& archive)
         char name[256]{};
         oapiGetObjectName(body, name, sizeof(name));
         auto path = archive(name);
-        if (std::filesystem::is_regular_file(path))
-            bodies_.push_back({body, name, path, oapiGetSize(body), nullptr});
+        if (!std::filesystem::is_regular_file(path)) continue;
+        bodies_.push_back({body, name, path, oapiGetSize(body), nullptr});
+
     }
     if (bodies_.empty()) throw std::runtime_error("No planetary surface archives available");
     worldOpen_ = true;
@@ -351,6 +353,19 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                 body.tiles.reset();
             }
             continue;
+        }
+        if (!body.cloudsChecked) {
+            body.cloudsChecked = true;
+            const auto file = body.archive.parent_path() / "Cloud.tree";
+            if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
+                std::filesystem::is_regular_file(file)) {
+                const auto clouds = ReadCloudMap(file);
+                if (clouds.width) {
+                    scene_.SetCloudMap(body.handle, clouds);
+                    SceneLog(std::string("Vulkan cloud map: ") + body.name + " " +
+                        std::to_string(clouds.width) + "x" + std::to_string(clouds.height));
+                }
+            }
         }
         if (!body.tiles) {
             body.tiles = std::make_unique<RunwayTerrain>();

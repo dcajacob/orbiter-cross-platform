@@ -22,7 +22,7 @@ foreach(shader IN LISTS shader_sources)
     if(NOT ORBITER_VULKAN_PREBUILT_SHADERS)
         add_custom_command(OUTPUT "${object}"
             COMMAND "${GLSLANG_VALIDATOR}" -V "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${object}"
-            DEPENDS "shaders/${shader}" shaders/EarthAir.glsl VERBATIM)
+            DEPENDS "shaders/${shader}" shaders/EarthAir.glsl shaders/CloudView.glsl VERBATIM)
     endif()
 endforeach()
 
@@ -39,7 +39,7 @@ add_custom_command(OUTPUT "${shader_header}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
     DEPENDS ${shader_objects} EmbedShaders.cmake
     VERBATIM)
-add_library(VulkanClient MODULE CockpitSketchpad.cpp Panel.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
+add_library(VulkanClient MODULE CockpitSketchpad.cpp Panel.cpp CloudMap.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
 target_compile_features(VulkanClient PRIVATE cxx_std_17)
 target_include_directories(VulkanClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(VulkanClient PRIVATE SDL3::SDL3 Threads::Threads)

@@ -3,7 +3,7 @@
 layout(set=3,binding=0,std140) uniform Atmosphere {
     vec4 eyeRadius;
     vec4 sunlight;
-    vec4 right, up, forward;
+    vec4 right, up, forward, clouds;
 } air;
 vec3 aerialColor(vec3 ray, float distanceKm, vec3 background) {
     if (air.sunlight.w == 0.0) return background;
@@ -25,10 +25,12 @@ vec3 aerialColor(vec3 ray, float distanceKm, vec3 background) {
         float elevation = max(0.0, length(point)-radius);
         float sunHeight = dot(normalize(point), air.sunlight.xyz);
         float day = smoothstep(-0.09, 0.10, sunHeight + sqrt(2.0*elevation/radius));
-        vec3 atten = exp(-extinction * (exp(-elevation/8.0)*stepKm));
+        // Aerosols scatter all three channels in the lowest part of the column.
+        vec3 opticalDepth = extinction*exp(-elevation/8.0) + vec3(0.004*exp(-elevation/1.2));
+        vec3 atten = exp(-opticalDepth * stepKm);
         scatter += transmission * (1.0-atten) * day;
         transmission *= atten;
     }
     float mu = dot(ray, air.sunlight.xyz);
-    return background*transmission + sqrt(max(scatter,vec3(0))) * vec3(0.61,0.75,0.99) * (0.78+0.22*mu*mu);
+    return background*transmission + scatter * 0.77 * (0.78+0.22*mu*mu);
 }
