@@ -74,6 +74,7 @@ inline VECTOR3 DirectionIn(const SceneFrame& frame, const VECTOR3& v)
 struct BodyView {
     OBJHANDLE body = nullptr;
     bool atmosphere = false;
+    std::array<float,4> cloudWindow{};
     double cloudAltitude = 0, cloudRotation = 0, cloudShadow = 0;
     SceneFrame camera, ground;
     VECTOR3 sun{};

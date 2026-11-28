@@ -3,7 +3,7 @@
 layout(set=3,binding=0,std140) uniform Atmosphere {
     vec4 eyeRadius;
     vec4 sunlight;
-    vec4 right, up, forward, clouds;
+    vec4 right, up, forward, clouds, cloudWindow;
 } air;
 vec3 aerialColor(vec3 ray, float distanceKm, vec3 background) {
     if (air.sunlight.w == 0.0) return background;

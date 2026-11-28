@@ -31,7 +31,7 @@ struct TextureData {
     std::uint64_t revision = 0;
 };
 
-TextureData ReadCloudMap(const std::filesystem::path&);
+TextureData ReadCloudMap(const std::filesystem::path&, int maxLevel);
 TextureData ReadDds(const std::filesystem::path& path);
 TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesystem::path& label);
 
@@ -111,7 +111,8 @@ public:
     void RemoveBase(unsigned index) noexcept;
     void UpdateDisplay(OBJHANDLE, unsigned slot, const TextureData&);
     void SetShipPose(OBJHANDLE, const std::vector<Vertex>&);
-    void SetCloudMap(OBJHANDLE, const TextureData&);
+    void SetCloudMap(OBJHANDLE, const TextureData&, const std::filesystem::path&, int maxLevel);
+    void UpdateCloudDetail(BodyView&);
     void StageTile(OBJHANDLE body, const TileKey&, const TerrainMesh&);
     void SelectTiles(OBJHANDLE body, const std::set<TileKey>& visible, const std::set<TileKey>& pending);
     void SetShadow(OBJHANDLE, const std::vector<Vertex>&);
@@ -134,7 +135,14 @@ public:
     void ClearMesh() noexcept;
 
 private:
-    std::map<OBJHANDLE, SDL_GPUTexture*> cloudMaps_;
+    struct CloudMaps {
+        SDL_GPUTexture* global = nullptr;
+        std::filesystem::path path;
+        int level = 0;
+        SDL_GPUTexture* detail = nullptr;
+        int north = -1, west = -1;
+    };
+    std::map<OBJHANDLE, CloudMaps> cloudMaps_;
     SDL_GPUTexture* emptyCloud_ = nullptr;
     void BindCloudMap(SDL_GPURenderPass*, OBJHANDLE, unsigned slot);
     bool guiInitialized_ = false;

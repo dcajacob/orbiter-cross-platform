@@ -1,5 +1,6 @@
 // Stock cloud coverage at its configured altitude, in body-fixed kilometres.
 layout(set=2,binding=CLOUD_SLOT) uniform sampler2D cloudMap;
+layout(set=2,binding=CLOUD_SLOT+1) uniform sampler2D localCloudMap;
 
 float cloudRange(vec3 origin, vec3 ray) {
     if (air.clouds.x <= 0.0) return -1.0;
@@ -25,7 +26,14 @@ float cloudDensity(vec3 point) {
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     dx.x -= round(dx.x); dy.x -= round(dy.x);
     vec4 cover = textureGrad(cloudMap,uv,dx,dy);
-    return cover.r*cover.a;
+    float global = cover.r*cover.a;
+    if (air.cloudWindow.z == 0.0) return global;
+    vec2 offset = uv-air.cloudWindow.xy;
+    vec2 local = vec2(fract(offset.x),offset.y)*air.cloudWindow.zw;
+    vec2 edge = min(local,1.0-local);
+    float weight = smoothstep(0.0,0.04,min(edge.x,edge.y));
+    vec4 detail = textureGrad(localCloudMap,local,dx*air.cloudWindow.zw,dy*air.cloudWindow.zw);
+    return mix(global,detail.r*detail.a,weight);
 }
 
 vec3 cloudView(vec3 ray, float limitKm, vec3 background) {

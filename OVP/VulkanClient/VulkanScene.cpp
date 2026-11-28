@@ -218,10 +218,10 @@ void Scene::Open(SDL_Window* window, bool trace)
     };
     const auto vertex = shader(Ship_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
-    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     terrain_ = CreatePipeline(vertex.get(), surface.get(), DrawPass::Terrain);
     const auto skyVertex = shader(Sky_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    const auto skyFragment = shader(Sky_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    const auto skyFragment = shader(Sky_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     SDL_GPUColorTargetDescription skyColor{};
     skyColor.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     SDL_GPUGraphicsPipelineCreateInfo sky{};
@@ -629,16 +629,19 @@ void Scene::Release(GroundTile& tile) noexcept
     if (tile.texture) SDL_ReleaseGPUTexture(device_, tile.texture);
 }
 
-void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud)
+void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud, const std::filesystem::path& path, int maxLevel)
 {
-    cloudMaps_.emplace(body, UploadTexture(cloud, true));
+    cloudMaps_.emplace(body, CloudMaps{UploadTexture(cloud, true), path, std::min(maxLevel,9)});
 }
 
 void Scene::BindCloudMap(SDL_GPURenderPass* pass, OBJHANDLE body, unsigned slot)
 {
     const auto it = cloudMaps_.find(body);
-    const SDL_GPUTextureSamplerBinding binding{it == cloudMaps_.end() ? emptyCloud_ : it->second, sampler_};
-    SDL_BindGPUFragmentSamplers(pass, slot, &binding, 1);
+    const auto* layer = it == cloudMaps_.end() ? nullptr : &it->second;
+    const SDL_GPUTextureSamplerBinding bindings[] = {
+        {layer ? layer->global : emptyCloud_, sampler_},
+        {layer && layer->detail ? layer->detail : emptyCloud_, terrainSampler_}};
+    SDL_BindGPUFragmentSamplers(pass, slot, bindings, 2);
 }
 
 void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& mesh)
@@ -829,7 +832,7 @@ void Scene::ShutdownGui()
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; };
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; };
 AirUniform Atmosphere(const BodyView& view)
 {
     AirUniform air{};
@@ -845,6 +848,7 @@ AirUniform Atmosphere(const BodyView& view)
     air.clouds[1] = float(std::cos(view.cloudRotation));
     air.clouds[2] = float(std::sin(view.cloudRotation));
     air.clouds[3] = float(view.cloudShadow);
+    air.cloudWindow = view.cloudWindow;
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
@@ -1080,7 +1084,10 @@ void Scene::ClearMesh() noexcept
     ClearPanel();
     ClearGround();
     while (!ships_.empty()) RemoveShip(ships_.begin()->first);
-    for (const auto& entry : cloudMaps_) SDL_ReleaseGPUTexture(device_, entry.second);
+    for (const auto& entry : cloudMaps_) {
+        SDL_ReleaseGPUTexture(device_, entry.second.global);
+        if (entry.second.detail) SDL_ReleaseGPUTexture(device_, entry.second.detail);
+    }
     cloudMaps_.clear();
 }
 

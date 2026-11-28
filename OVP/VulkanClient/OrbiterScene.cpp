@@ -359,9 +359,10 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
             const auto file = body.archive.parent_path() / "Cloud.tree";
             if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
                 std::filesystem::is_regular_file(file)) {
-                const auto clouds = ReadCloudMap(file);
+                const auto maxLevel = *static_cast<const int*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDMAXLEVEL));
+                const auto clouds = ReadCloudMap(file, maxLevel);
                 if (clouds.width) {
-                    scene_.SetCloudMap(body.handle, clouds);
+                    scene_.SetCloudMap(body.handle, clouds, file, maxLevel);
                     SceneLog(std::string("Vulkan cloud map: ") + body.name + " " +
                         std::to_string(clouds.width) + "x" + std::to_string(clouds.height));
                 }
@@ -872,7 +873,8 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
     }
     const auto groundFrame = terrain_->Frame();
     const auto beforeTerrain = SDL_GetTicksNS();
-    const auto view = terrain_->View(width, height);
+    auto view = terrain_->View(width, height);
+    scene_.UpdateCloudDetail(view);
     const auto tiles = terrain_->Update(view, height, scene_);
     const auto terrainTime = SDL_GetTicksNS() - beforeTerrain;
     const auto vessels = UpdateVessels(camera, groundFrame, view, height, vesselShadows, tiles.switched || reanchorTime, tiles.recentered, displays);
