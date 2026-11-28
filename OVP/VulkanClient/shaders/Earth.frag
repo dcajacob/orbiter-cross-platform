@@ -15,15 +15,17 @@ void main() {
     vec3 ground = texture(surfaceTile,texcoord).rgb * (0.012+0.988*sqrt(day));
     vec3 ray = -normalize(toEye);
     float rangeKm = length(toEye)*0.001;
+    float cloudTransmission = 1.0;
     if (air.clouds.w > 0.0) {
         vec3 groundPoint = air.eyeRadius.xyz + rangeKm*ray;
         float distanceToCloud = cloudRange(groundPoint, air.sunlight.xyz);
         if (distanceToCloud > 0.0 && day > 0.0)
-            ground *= 1.0 - air.clouds.w * cloudDensity(groundPoint + distanceToCloud*air.sunlight.xyz);
+            cloudTransmission -= air.clouds.w * cloudDensity(groundPoint + distanceToCloud*air.sunlight.xyz);
     }
+    ground *= cloudTransmission;
     vec3 orbitalGround = vec3(0);
     if (air.orbital.x > 0.0)
-        orbitalGround = earthGround(texture(surfaceTile,texcoord).rgb,surfaceNormal,air.sunlight.xyz,
+        orbitalGround = earthGround(texture(surfaceTile,texcoord).rgb*cloudTransmission,surfaceNormal,air.sunlight.xyz,
                                     air.fog,rangeKm*dot(ray,air.forward.xyz));
     ground = LitByVessels(ground, toEye, surfaceNormal, texture(surfaceTile,texcoord).rgb, vec3(0), 0);
     vec3 lit = vec3(0);
