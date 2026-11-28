@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import platform
 import re
 import shutil
 import subprocess
@@ -18,7 +19,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("common", "cache", "packager", "dxvk-license", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--sdl-library", type=Path, help="SDL3 built for the target distribution")
+    parser.add_argument("--sdl-license", type=Path)
     args = parser.parse_args()
+    distro = platform.freedesktop_os_release()
+    if distro["ID"] != "ubuntu":
+        parser.error("The common Linux packages currently target Ubuntu.")
+    target = "ubuntu" + distro["VERSION_ID"] + "-amd64"
     args.output.mkdir(parents=True, exist_ok=True)
     stage = args.output / "runtime-stage"
     stage.mkdir()
@@ -38,13 +45,13 @@ def main():
     dxvk = args.cache / "nassp9-apollo7/remaining-missions/wine-baseline/dxvk/usr/lib"
     (stage / "lib").mkdir()
     for src, target in [(engine / "native-lua/liblua.so", "liblua.so"),
-                        (sdl / "lib/x86_64-linux-gnu/libSDL3.so.0", "libSDL3.so.0"),
+                        (args.sdl_library or sdl / "lib/x86_64-linux-gnu/libSDL3.so.0", "libSDL3.so.0"),
                         (dxvk / "libdxvk_d3d9.so.0", "libdxvk_d3d9.so.0")]:
         shutil.copy2(src.resolve(), stage / "lib" / target)
     shutil.copy2(source / "LICENSE", stage / "LICENSE")
     license_dir = stage / "licenses"
     license_dir.mkdir()
-    shutil.copy2(sdl / "share/doc/libsdl3-0/copyright", license_dir / "SDL3.txt")
+    shutil.copy2(args.sdl_license or sdl / "share/doc/libsdl3-0/copyright", license_dir / "SDL3.txt")
     shutil.copy2(args.dxvk_license, license_dir / "DXVK.txt")
     shutil.copy2(args.common / "inputs/flight.cfg", stage / "flight.cfg")
     wrapper = stage / "fly"
@@ -68,9 +75,9 @@ exec "$runtime/orbiter-production" --graphics "$renderer" --scenario "$scenario"
 """)
     wrapper.chmod(0o755)
     hashes = {p.relative_to(stage).as_posix(): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
-    name = "Orbiter-common-host-ubuntu26.04-amd64.tar.gz"
+    name = f"Orbiter-common-host-{target}.tar.gz"
     meta = {"source": commit, "platform": "linux", "arch": "x86_64", "configuration": "Release",
-            "distribution": "Ubuntu 26.04.1 LTS", "native_build": native_build, "abi": abi, "files": hashes}
+            "distribution": distro["PRETTY_NAME"], "native_build": native_build, "abi": abi, "files": hashes}
     (stage / "runtime.json").write_text(json.dumps(meta, indent=2) + "\n")
     bundle = args.output / name
     with tarfile.open(bundle, "x:gz", compresslevel=4) as archive:
@@ -79,7 +86,7 @@ exec "$runtime/orbiter-production" --graphics "$renderer" --scenario "$scenario"
     lock = args.output / "package-lock.json"
     lock.write_text(json.dumps({name: {**{k: meta[k] for k in ("source", "platform", "arch", "native_build", "abi")},
                                       "sha256": digest(bundle)}}, indent=2) + "\n")
-    sdk = args.output / "Orbiter-common-vessel-SDK-ubuntu26.04-amd64.zip"
+    sdk = args.output / f"Orbiter-common-vessel-SDK-{target}.zip"
     subprocess.run(["python3", args.packager / "build.py", "--package", bundle, "--output", sdk,
                     "--source-repository", source, "--package-lock", lock], check=True)
     print(bundle, digest(bundle))

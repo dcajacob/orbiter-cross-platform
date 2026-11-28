@@ -74,7 +74,7 @@ def main():
     assets = args.work / "assets"
     scenario = assets / "Scenarios/Delta-glider/DG Mk4 in orbit.scn"
     sys.path.insert(0, str(args.common / "tools"))
-    from compositor import Compositor
+    from flight_display import flight_display
     result = {"runtime": archive.name, "runtime_sha256": digest(archive), "sdk": sdk_zip.name,
               "sdk_sha256": digest(sdk_zip), "native_build": manifest["native_build"], "abi": manifest["abi"],
               "distribution": manifest["distribution"], "runtime_files_checked": len(manifest["files"]),
@@ -87,7 +87,7 @@ def main():
         run = args.work / renderer
         run.mkdir()
         result["renderer_modules"][renderer] = digest(runtime / f"NativeModules/Graphics/{client}.so")
-        with Compositor(args.cache / "phase6-wayland-input-tools-final", run / "display", renderer="gl") as seat:
+        with flight_display(args.cache / "phase6-wayland-input-tools-final", run / "display", renderer="gl") as seat:
             variables = dict(seat.environment, SDL_VIDEODRIVER="wayland", SDL_AUDIODRIVER="dummy",
                              VK_DRIVER_FILES="/usr/share/vulkan/icd.d/intel_icd.json",
                              ORBITER_ASSETS=str(assets), ORBITER_CELESTIAL_DATA=str(data), ORBITER_PLANETS=str(planets),

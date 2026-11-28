@@ -51,12 +51,13 @@ def lunar_view(run, lane):
 
 
 def shuttle_view(run, lane):
-    # A recorded sample of the same hull panel across the three pilot frames.
-    # Its absolute physical brightness needs an independent reference image.
-    rect = (761, 363, 789, 391)
-    sample = picture(run, lane, "atlantis").crop(rect)
-    rgb = ImageStat.Stat(sample).median
-    return {"rect_top_down": rect, "median_rgb": rgb, "near_black": max(rgb) < 8}
+    # Fixed rectangles lie inside the same hull panel and extended arm segment
+    # in all three 1280x720 backbuffers at the ten-second stock grapple view.
+    frame = picture(run, lane, "atlantis")
+    hull, arm = (761, 363, 789, 391), (457, 196, 461, 203)
+    rgb = ImageStat.Stat(frame.crop(hull)).median
+    return {"rect_top_down": hull, "median_rgb": rgb, "near_black": max(rgb) < 8,
+            "arm_rect_top_down": arm, "arm_median_rgb": ImageStat.Stat(frame.crop(arm)).median}
 
 
 def read_rows(file):
@@ -126,6 +127,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--require-parity", action="store_true", help="Fail on a flight, cadence or lighting regression")
     args = parser.parse_args()
     root = args.root
     spec = importlib.util.spec_from_file_location("cockpit_docking", root / "inputs/check_cockpit_docking.py")
@@ -179,9 +181,28 @@ def main():
                 case:compare_traces(run/case/"flight-state.csv", root/"final/vulkan"/case/"flight-state.csv") for case in FLIGHTS}
     if len(host_hashes) != 1 or len(sdk_hashes) != 1 or len(configs) != 1 or any(len(s)!=1 for k,s in scenario_hashes.items() if k!="iss-reopen"):
         raise ValueError("Host, SDK or initial scenario inputs differ")
+    reference = report["lanes"]["vulkan"]["atlantis"]["hull_sample"]
+    for lane in LANES:
+        results = report["lanes"][lane]
+        matrix = report["flight_matrix"][lane]
+        sample = results["atlantis"]["hull_sample"]
+        # Allow different tone curves but reject a silhouette or a washed-out
+        # shuttle. Keep the fixed reference from becoming a wholly dark frame.
+        matrix["atlantis_hull_and_arm_visible"] = all(
+            32 <= m and ref * 0.5 <= m <= ref * 1.5
+            for field in ("median_rgb", "arm_median_rgb")
+            for m, ref in zip(sample[field], reference[field]))
+        normal = results["atlantis"]["gap_m"].get("clear")
+        sparse = results["atlantis_sparse"]["gap_m"].get("clear")
+        matrix["atlantis_clearance_repeatable"] = (
+            normal is not None and sparse is not None and abs(normal - sparse) < 0.005)
+    report["passed"] = all(all(value if key != "atlantis_hull_near_black" else not value
+                               for key, value in matrix.items()) for matrix in report["flight_matrix"].values())
     report.update(host_sha256=host_hashes.pop(), sdk_header_sha256=sdk_hashes.pop(),
                   scenario_sha256={k:sorted(v) for k,v in scenario_hashes.items()})
     args.output.write_text(json.dumps(report, indent=2) + "\n")
+    if args.require_parity and not report["passed"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -116,8 +116,8 @@ def main():
     # The fixture uses TMPDIR for its private socket and never touches the desktop.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "WaylandInput"))
     sys.path.insert(0, str(args.root / "tools"))
-    from compositor import Compositor
-    results = [fly(args, Compositor, name) for name in args.cases or CASES]
+    from flight_display import flight_display
+    results = [fly(args, flight_display, name) for name in args.cases or CASES]
     return 0 if all(results) else 1
 
 
