@@ -76,6 +76,10 @@ private:
     static NVGcontext *s_nvg_normal_aa;
     static NVGcontext *s_nvg_flipped_aa;
 	NVGcontext *s_nvg;
+#ifdef ORBITER_PRODUCTION_SHARED
+    bool vcHud = false;
+    bool UsesHudFont() const;
+#endif
 
 	uint32_t height;
 	uint32_t width;
@@ -104,6 +108,9 @@ public:
 	~OGLFont ();
 
 	int m_Height;
+#ifdef ORBITER_PRODUCTION_SHARED
+    bool vcAtlasFace = false;
+#endif
     float rotationRadians = 0;
     std::string m_facename;
     std::string m_fontfile;

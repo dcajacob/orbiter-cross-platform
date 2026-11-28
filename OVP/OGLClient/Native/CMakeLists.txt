@@ -47,6 +47,12 @@ FetchContent_Declare(glfw URL "${ORBITER_RENDERER_DEPENDENCIES}/glfw.tar.gz"
     URL_HASH SHA256=5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(glm freetype soil2 nanovg libnsbmp imgui zlib glfw)
+set(hud_atlas "${ORBITER_SOURCE_ROOT}/OVP/VulkanClient/CockpitFont.png")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hud_atlas}")
+file(READ "${hud_atlas}" hud_font HEX)
+string(REGEX REPLACE "(..)" "0x\\1," hud_font "${hud_font}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CockpitFontData.h"
+    CONTENT "constexpr unsigned char cockpitFontPng[] = { @hud_font@ };")
 add_library(orbiter_ogl_native MODULE
     LinuxAdapter.cpp NativeEvidence.cpp NativeInstrumentTarget.cpp
     ../OGLClient.cpp ../Shader.cpp ../CelSphere.cpp ../Renderer.cpp ../VertexBuffer.cpp ../Scene.cpp ../Light.cpp
@@ -59,7 +65,7 @@ add_library(orbiter_ogl_native MODULE
     "${libnsbmp_SOURCE_DIR}/src/libnsbmp.c")
 target_compile_features(orbiter_ogl_native PRIVATE cxx_std_17)
 target_compile_definitions(orbiter_ogl_native PRIVATE GLFW_INCLUDE_NONE NVG_NO_STB=1 FONS_USE_FREETYPE=1)
-target_include_directories(orbiter_ogl_native PRIVATE ..
+target_include_directories(orbiter_ogl_native PRIVATE .. "${CMAKE_CURRENT_BINARY_DIR}"
     "${soil2_SOURCE_DIR}/incs" "${soil2_SOURCE_DIR}/srcs" "${nanovg_SOURCE_DIR}/src"
     "${libnsbmp_SOURCE_DIR}/include" "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
 target_link_libraries(orbiter_ogl_native PRIVATE native_engine native_boundary glm::glm freetype zlibstatic glfw OpenGL::GL ${CMAKE_DL_LIBS})

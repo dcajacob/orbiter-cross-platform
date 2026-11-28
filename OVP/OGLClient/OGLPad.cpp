@@ -28,7 +28,40 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #define NANOVG_GL3_IMPLEMENTATION
 #include "nanovg_gl.h"
 
-static std::map<std::string,std::string> fontCache;
+#ifdef ORBITER_PRODUCTION_SHARED
+#include "CockpitFontData.h"
+#include "SOIL2.h"
+#include <algorithm>
+
+namespace {
+std::map<NVGcontext*,int> hudImages;
+
+int HudAtlas(NVGcontext* ctx)
+{
+    auto& image = hudImages[ctx];
+    if (!image) {
+        int width, height, channels;
+        auto* rgba = SOIL_load_image_from_memory(cockpitFontPng,sizeof(cockpitFontPng),
+                                                  &width,&height,&channels,SOIL_LOAD_RGBA);
+        if (rgba) {
+            image = nvgCreateImageRGBA(ctx,width,height,0,rgba);
+            SOIL_free_image_data(rgba);
+        }
+    }
+    return image;
+}
+
+bool AsciiRun(const char* str, int length)
+{
+    return std::all_of(str,str+length,[](unsigned char c){ return c>=32 && c<=126; });
+}
+}
+
+bool OGLPad::UsesHudFont() const
+{
+    return vcHud && cfont && cfont->vcAtlasFace && cfont->rotationRadians == 0;
+}
+#endif
 
 static NVGcolor nvgCol(oapi::UInt32 col)
 {
@@ -83,6 +116,9 @@ void OGLPad::GlobalInit() {
 }
 
 void OGLPad::GlobalExit() {
+#ifdef ORBITER_PRODUCTION_SHARED
+    hudImages.clear(); // NanoVG destroys the corresponding textures with their contexts.
+#endif
     nvgDeleteGL3(s_nvg_normal);
     nvgDeleteGL3(s_nvg_flipped);
     nvgDeleteGL3(s_nvg_normal_aa);
@@ -107,6 +143,10 @@ OGLPad::OGLPad (SURFHANDLE s, bool antialiased):oapi::Sketchpad(s)
 //	m_TextAlign = NVGalign::NVG_ALIGN_BOTTOM|NVGalign::NVG_ALIGN_LEFT;
 //	m_TextAlign = NVGalign::NVG_ALIGN_BASELINE|NVGalign::NVG_ALIGN_LEFT;
 	m_tex = (OGLTexture *)s;
+#ifdef ORBITER_PRODUCTION_SHARED
+    const VCHUDSPEC* spec = nullptr;
+    vcHud = s && s == orbiter::production::RenderCockpitVcHud(&spec);
+#endif
 
 	if(s)
 	{
@@ -204,7 +244,9 @@ void OGLPad::SetBackgroundMode (BkgMode mode)
 
 oapi::UInt32 OGLPad::GetCharSize ()
 {
-	//int height;
+#ifdef ORBITER_PRODUCTION_SHARED
+    if (UsesHudFont()) return (((3*cfont->m_Height+2)/5)<<16) | cfont->m_Height;
+#endif
 	if (cfont) {
 		if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 		nvgFontSize(s_nvg, cfont->m_Height);
@@ -232,6 +274,9 @@ oapi::UInt32 OGLPad::GetTextWidth (const char *str, int len)
 	if (len == 0) {
 		len = strlen(str);
 	}
+#ifdef ORBITER_PRODUCTION_SHARED
+    if (UsesHudFont() && str && len >= 0 && AsciiRun(str,len)) return ((3*cfont->m_Height+2)/5)*len;
+#endif
 
 	if (cfont) {
 		if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
@@ -260,6 +305,41 @@ void OGLPad::GetOrigin (int *x, int *y) const
 bool OGLPad::Text (int x, int y, const char *str, int len)
 {
 	InstrumentEvidence::Text(m_tex,width,height,x+m_xOrigin,y+m_yOrigin,cfont->m_Height,textColorNative,str,len);
+#ifdef ORBITER_PRODUCTION_SHARED
+    if (UsesHudFont() && str && len >= 0) {
+        const int count = len ? len : int(std::strlen(str));
+        const int atlas = AsciiRun(str,count) ? HudAtlas(s_nvg) : 0;
+        if (atlas) {
+            const int h = cfont->m_Height, w = (3*h+2)/5;
+            x += m_xOrigin;
+            y += m_yOrigin;
+            if (m_TextAlign & NVG_ALIGN_CENTER) x -= w*count/2;
+            if (m_TextAlign & NVG_ALIGN_RIGHT) x -= w*count;
+            if (m_TextAlign & NVG_ALIGN_BASELINE) y -= h*7/8;
+            if (m_TextAlign & NVG_ALIGN_BOTTOM) y -= h;
+            nvgResetTransform(s_nvg);
+            if (m_TextBackgroundMode == BK_OPAQUE) {
+                nvgBeginPath(s_nvg);
+                nvgRect(s_nvg,x,y,w*count,h);
+                nvgFillColor(s_nvg,bgColor);
+                nvgFill(s_nvg);
+            }
+            // The same 16 by 6 printable-ASCII atlas is projected by all
+            // three clients. Alpha supplies glyph coverage over the glass.
+            for (int i=0; i<count; ++i,x+=w) {
+                const int glyph = str[i]-32;
+                auto paint = nvgImagePattern(s_nvg,x-(glyph%16)*w,y-(glyph/16)*h,
+                                             16*w,6*h,0,atlas,1);
+                paint.innerColor = paint.outerColor = textColor;
+                nvgBeginPath(s_nvg);
+                nvgRect(s_nvg,x,y,w,h);
+                nvgFillPaint(s_nvg,paint);
+                nvgFill(s_nvg);
+            }
+            return true;
+        }
+    }
+#endif
 	if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) {
 		nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 	}
@@ -427,6 +507,9 @@ OGLFont::OGLFont (int height, bool prop, const char *face, FontStyle style, int 
 {
 	rotationRadians = -3.1415926535898/180.0 * (orientation * 0.1f);
     m_facename = face;
+#ifdef ORBITER_PRODUCTION_SHARED
+    vcAtlasFace = !prop && style == FONT_NORMAL && (m_facename == "Fixed" || m_facename == "Arial");
+#endif
     if(height==0 || height==std::numeric_limits<int>::min())throw std::invalid_argument("Invalid OpenGL font height");
     // Orbiter uses negative heights for character height; NanoVG requires a
     // positive size. Preserve the existing positive cell-height mapping.
