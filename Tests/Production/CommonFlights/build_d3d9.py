@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 
-RENDERER_COMMIT = "bdef2848a81c0a5be6510f3b0ebb81bf73cb7788"
+RENDERER_COMMIT = "4ed63fd3bf41cb82706b9d2210b6b6affc8e73c4"
 
 
 def main():
@@ -41,8 +41,6 @@ def main():
     with tarfile.open(archive) as files:
         files.extractall(source, filter="data")
     archive.unlink()
-    patch = Path(__file__).with_name("d3d9-common-host-fixes.patch").resolve()
-    subprocess.run(["git", "apply", patch], cwd=source, env=env, check=True)
     for headers in ("Src", "Orbitersdk"):
         (source / headers).symlink_to(host / headers, target_is_directory=True)
     build = scratch / "build"
