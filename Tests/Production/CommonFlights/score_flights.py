@@ -135,6 +135,11 @@ def main():
     spec.loader.exec_module(checks)
     report = {"lanes": {}, "flight_state_vs_vulkan": {}, "flight_matrix": {}}
     host_hashes, sdk_hashes, configs = set(), set(), set()
+    config = (root / "inputs/flight.cfg").read_bytes()
+    if not re.search(rb"^\s*EnableParticleStreams\s*=\s*TRUE\s*$", config, re.M | re.I):
+        raise ValueError("The common flight suite requires particle streams enabled")
+    config_hash = hashlib.sha256(config).hexdigest()
+    report["particles_enabled"] = True
     scenario_hashes = {case: set() for case in FLIGHTS}
     for lane in LANES:
         run = root / "final" / lane
@@ -179,7 +184,7 @@ def main():
         if lane != "vulkan":
             report["flight_state_vs_vulkan"][lane] = {
                 case:compare_traces(run/case/"flight-state.csv", root/"final/vulkan"/case/"flight-state.csv") for case in FLIGHTS}
-    if len(host_hashes) != 1 or len(sdk_hashes) != 1 or len(configs) != 1 or any(len(s)!=1 for k,s in scenario_hashes.items() if k!="iss-reopen"):
+    if len(host_hashes) != 1 or len(sdk_hashes) != 1 or configs != {config_hash} or any(len(s)!=1 for k,s in scenario_hashes.items() if k!="iss-reopen"):
         raise ValueError("Host, SDK or initial scenario inputs differ")
     reference = report["lanes"]["vulkan"]["atlantis"]["hull_sample"]
     for lane in LANES:

@@ -81,7 +81,7 @@ def main():
     (args.output / "input-checksums.json").write_text(json.dumps(manifest, indent=2)+"\n")
     traces = ["result.json", "launch.json", "numerics.json", "native-render-settings.json", "renderer-info.json",
               "scene-summary.json", "visual-meshes.csv", "input-events.csv", "flight-state.csv", "flight.log",
-              "ground-contact.csv", "frames.csv", "vulkan-grapple.csv", "vulkan-circuit.csv", "transit.csv",
+              "ground-contact.csv", "thrust-state.csv", "flight-effects.csv", "frames.csv", "vulkan-grapple.csv", "vulkan-circuit.csv", "transit.csv",
               "docked.scn", "undocked.scn"]
     with tarfile.open(args.output / "flight-evidence.tar.gz", "w:gz", compresslevel=3) as archive:
         for p in files:

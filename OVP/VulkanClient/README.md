@@ -232,6 +232,10 @@ after the source with a `.spv` suffix.
 
 ## Linux
 
+The common Linux build draws vessel exhaust flames and particle streams. Set
+`EnableParticleStreams = TRUE` to display smoke, exhaust particles and reentry
+streams from the vessel's registered definitions.
+
 Build the production engine with the stock native vessel, celestial, and cockpit
 options enabled. Build this module separately against that engine's generated SDK
 with the same build configuration.

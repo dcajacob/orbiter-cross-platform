@@ -3,6 +3,9 @@
 
 #include <SDL3/SDL.h>
 #include "SceneFrame.h"
+#ifndef _WIN32
+#include "Production/FlightEffects.h"
+#endif
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -54,7 +57,7 @@ struct MaterialUniform {
     std::array<float, 4> specular{}; // RGB reflectance and Orbiter specular power
 };
 
-enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, ShadowOnly };
+enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, EffectAlpha, EffectAdd, ShadowOnly };
 
 struct Group {
     unsigned firstIndex;
@@ -101,6 +104,10 @@ struct PanelVertex { float x, y, u, v; };
 class Scene {
 public:
     Scene() = default;
+#ifndef _WIN32
+    void SetEffects(const orbiter::production::EffectFrame* frame) { effects_ = frame; }
+#endif
+
     ~Scene();
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
@@ -135,6 +142,10 @@ public:
     void ClearMesh() noexcept;
 
 private:
+#ifndef _WIN32
+    const orbiter::production::EffectFrame* effects_ = nullptr;
+#endif
+
     struct CloudMaps {
         SDL_GPUTexture* global = nullptr;
         std::filesystem::path path;
@@ -168,6 +179,9 @@ private:
     std::vector<PanelBatch> panelBatches_;
     std::map<const TextureData*, PanelTexture> panelTextures_;
     TextureData panelWhite_;
+    SDL_GPUBuffer* effectsBuffer_ = nullptr;
+    SDL_GPUGraphicsPipeline* effectsAlpha_ = nullptr;
+    SDL_GPUGraphicsPipeline* effectsAdd_ = nullptr;
     SDL_GPUBuffer* panelBuffer_ = nullptr;
     SDL_GPUGraphicsPipeline* panelPipeline_[2]{};
     struct GpuMesh {

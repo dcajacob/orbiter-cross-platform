@@ -515,7 +515,9 @@ bool vVessel::RenderExhaust ()
 		double alpha = *es.level;
 		if (es.modulate) alpha *= ((1.0 - es.modulate)+(double)renderer_random::Next()* es.modulate/(double)renderer_random::Maximum);
 
-		SetExhaustVertices (-(*es.ldir), cdir, *es.lpos, zsize*es.lsize, xsize*es.wsize, ExhaustVtx);
+        exhaustShader->SetVec4("u_Color",glm::vec4(1,1,1,float(alpha)));
+        const VECTOR3 nozzle=*es.lpos-*es.ldir*es.lofs;
+        SetExhaustVertices (-(*es.ldir), cdir, nozzle, zsize*es.lsize, xsize*es.wsize, ExhaustVtx);
 
 		VBO->Bind();
 		VBO->Update(ExhaustVtx, 8 * sizeof(VERTEX_XYZ_TEX));

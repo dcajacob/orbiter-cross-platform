@@ -75,8 +75,7 @@ def fly(args, compositor, name):
         if args.renderer == "opengl" and os.environ.get("ORBITER_COMMON_OBSERVER"):
             env["LD_PRELOAD"] = os.environ["ORBITER_COMMON_OBSERVER"]
             if name != "vc":
-                capture_tick = {"runway": 3000, "iss": 200, "iss-reopen": 60,
-                                "atlantis": 200, "moon": 4904}[name]
+                capture_tick = 4904 if name == "moon" else round(float(capture) / float(step))
                 (run / "remaining-stock-finalized-frame-v2.txt").write_text(
                     f"remaining-stock-matched-clock-v2 {capture_tick}\n")
         if args.renderer != "opengl":

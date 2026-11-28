@@ -5,7 +5,7 @@
 #include "Production/ModuleBootstrap.h"
 #include "Production/FlightKeys.h"
 #include "Production/NativeAbi.h"
-#include "Production/NativeParticle.h"
+#include "Production/FlightEffects.h"
 #include "Config.h"
 #ifdef ORBITER_VULKAN_IMGUI
 #include "Production/NativeCockpitUi.h"
@@ -188,15 +188,30 @@ public:
             char path[4096] = {};
             return RenderTexturePath(name, path, true) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
         });
+        exhaustTexture_ = LoadSurface("Exhaust.dds");
+        trailTexture_ = LoadSurface("Contrail1.dds");
+        const auto& evidence = GetNativeRenderContext().evidence;
+        if (!evidence.empty()) {
+            effectTrace_.open(evidence/"flight-effects.csv");
+            effectTrace_ << "seconds,flames,diffuse,emissive,reentry,vertices,capture\n";
+        }
         loaded_ = true;
     }
-    void UpdatePhysicsVisuals() override { scene_.UpdateAttachmentPoses(); }
+    void UpdatePhysicsVisuals() override { scene_.UpdateAttachmentPoses(); if (loaded_) effects_.Advance(); }
     void Render() override { scene_.BeginPanelFrame(); }
 
     bool Present() override
     {
         const auto& context = GetNativeRenderContext();
-        if (capturePending_ && oapiGetSimTime() >= context.captureTime) {
+        // Fixed steps accumulate roundoff at capture boundaries (e.g. 160 x 0.05 s).
+        const bool capture = capturePending_ && oapiGetSimTime() + 1e-9 >= context.captureTime;
+        if (loaded_) {
+            auto& frame = effects_.Build(exhaustTexture_,trailTexture_);
+            scene_.SetEffects(&frame);
+            if (effectTrace_.is_open()) effectTrace_ << oapiGetSimTime() << ',' << frame.flames << ','
+                << frame.smoke << ',' << frame.glow << ',' << frame.reentry << ',' << frame.vertices.size() << ',' << capture << '\n';
+        }
+        if (capture) {
             scene_.CaptureFrame(context.evidence / "vulkan-frame.bmp");
             capturePending_ = false;
         }
@@ -205,7 +220,12 @@ public:
     }
     void CloseSession() override
     {
-        for (auto& stream : particles_) stream->Detach();
+        scene_.SetEffects(nullptr);
+        effects_.Clear();
+        if (exhaustTexture_) scene_.Release(exhaustTexture_);
+        if (trailTexture_) scene_.Release(trailTexture_);
+        exhaustTexture_ = trailTexture_ = nullptr;
+        if (effectTrace_.is_open()) effectTrace_.close();
         scene_.CloseWorld();
         loaded_ = false;
     }
@@ -371,27 +391,24 @@ public:
     oapi::ParticleStream* Exhaust(PARTICLESTREAMSPEC* spec, OBJHANDLE object, const double* level,
         const VECTOR3* pos, const VECTOR3* dir) override
     {
-        auto* stream = CreateParticle(spec);
+        auto* stream = effects_.Create(this,spec);
         stream->Attach(object, pos, dir, level);
         return stream;
     }
     oapi::ParticleStream* Exhaust(PARTICLESTREAMSPEC* spec, OBJHANDLE object, const double* level,
         const VECTOR3& pos, const VECTOR3& dir) override
     {
-        auto* stream = CreateParticle(spec);
+        auto* stream = effects_.Create(this,spec);
         stream->Attach(object, pos, dir, level);
         return stream;
     }
-    oapi::ParticleStream* Reentry(PARTICLESTREAMSPEC* spec, OBJHANDLE) override
-    { return CreateParticle(spec); }
+    oapi::ParticleStream* Reentry(PARTICLESTREAMSPEC* spec, OBJHANDLE ship) override
+    { return effects_.Create(this,spec,ship); }
 
 private:
-    oapi::ParticleStream* CreateParticle(PARTICLESTREAMSPEC* spec)
-    {
-        particles_.push_back(std::make_unique<oapi::ParticleStream>(this, spec));
-        return particles_.back().get();
-    }
-    std::vector<std::unique_ptr<oapi::ParticleStream>> particles_;
+    FlightEffects effects_;
+    SURFHANDLE exhaustTexture_ = nullptr, trailTexture_ = nullptr;
+    std::ofstream effectTrace_;
     SURFHANDLE LoadSurface(const char* name)
     {
         char path[4096] = {};

@@ -219,6 +219,12 @@ void Scene::Open(SDL_Window* window, bool trace)
     const auto vertex = shader(Ship_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+#ifndef _WIN32
+    const auto fxVertex = shader(Effect_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    const auto fxFragment = shader(Effect_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+    effectsAlpha_ = CreatePipeline(fxVertex.get(),fxFragment.get(),DrawPass::EffectAlpha);
+    effectsAdd_ = CreatePipeline(fxVertex.get(),fxFragment.get(),DrawPass::EffectAdd);
+#endif
     terrain_ = CreatePipeline(vertex.get(), surface.get(), DrawPass::Terrain);
     const auto skyVertex = shader(Sky_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     const auto skyFragment = shader(Sky_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -276,7 +282,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
 {
     const bool decal = kind == DrawPass::Pavement || kind == DrawPass::PavementShadow;
     const bool projected = kind == DrawPass::GroundShadow || kind == DrawPass::PavementShadow;
-    const bool blend = decal || projected || kind == DrawPass::Translucent || kind == DrawPass::Shadow;
+    const bool blend = kind == DrawPass::EffectAlpha || kind == DrawPass::EffectAdd || decal || projected || kind == DrawPass::Translucent || kind == DrawPass::Shadow;
     SDL_GPUVertexBufferDescription buffer{};
     buffer.pitch = sizeof(Vertex);
     const SDL_GPUVertexAttribute attributes[] = {
@@ -288,7 +294,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
     target.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     target.blend_state.enable_blend = blend;
     target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    target.blend_state.dst_color_blendfactor = kind == DrawPass::EffectAdd ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
@@ -896,6 +902,17 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     // Record transfers and dependent draws in submission order. SDL tracks
     // the resources referenced by the command buffer until execution finishes.
     PreparePanel();
+#ifndef _WIN32
+    if (effectsBuffer_) SDL_ReleaseGPUBuffer(device_,effectsBuffer_);
+    effectsBuffer_ = nullptr;
+    if (effects_ && !effects_->vertices.empty()) {
+        static_assert(sizeof(orbiter::production::EffectVertex) == sizeof(Vertex));
+        effectsBuffer_ = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX,effects_->vertices.data(),
+                                      effects_->vertices.size()*sizeof(Vertex));
+        for (const auto& batch : effects_->batches)
+            if (batch.texture) PanelTextureFor(static_cast<const TextureData*>(batch.texture));
+    }
+#endif
     auto* commands = uploadCommands_;
     if (commands) {
         if (uploadPass_) SDL_EndGPUCopyPass(uploadPass_);
@@ -1007,6 +1024,22 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         }
     }
+#ifndef _WIN32
+    if (effectsBuffer_) {
+        const SDL_GPUBufferBinding buffer{effectsBuffer_,0};
+        SDL_BindGPUVertexBuffers(pass,0,&buffer,1);
+        const float projection[4]{float(view.horizontal),float(view.vertical)};
+        SDL_PushGPUVertexUniformData(commands,0,projection,sizeof(projection));
+        for (const auto& batch : effects_->batches) {
+            if (!batch.texture) continue;
+            const auto texture=panelTextures_.at(static_cast<const TextureData*>(batch.texture)).gpu;
+            const SDL_GPUTextureSamplerBinding binding{texture,terrainSampler_};
+            SDL_BindGPUGraphicsPipeline(pass,batch.additive ? effectsAdd_ : effectsAlpha_);
+            SDL_BindGPUFragmentSamplers(pass,0,&binding,1);
+            SDL_DrawGPUPrimitives(pass,batch.count,1,batch.first,0);
+        }
+    }
+#endif
     DrawPanel(pass, commands, width, height);
     SDL_EndGPURenderPass(pass);
 #ifdef ORBITER_VULKAN_IMGUI
@@ -1149,6 +1182,11 @@ void Scene::Close() noexcept
     ShutdownGui();
 #endif
     capture_.clear();
+    if (effectsBuffer_) SDL_ReleaseGPUBuffer(device_,effectsBuffer_);
+    if (effectsAlpha_) SDL_ReleaseGPUGraphicsPipeline(device_,effectsAlpha_);
+    if (effectsAdd_) SDL_ReleaseGPUGraphicsPipeline(device_,effectsAdd_);
+    effectsBuffer_ = nullptr;
+    effectsAlpha_ = effectsAdd_ = nullptr;
     ClearMesh();
     if (emptyCloud_) SDL_ReleaseGPUTexture(device_, emptyCloud_);
     emptyCloud_ = nullptr;

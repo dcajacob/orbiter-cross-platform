@@ -68,6 +68,13 @@ public:
     using BaseMeshes = std::function<BaseGeometry(OBJHANDLE)>;
     void Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows);
     using SurfaceArchive = std::function<std::filesystem::path(const char*)>;
+#ifndef _WIN32
+    void SetEffects(orbiter::production::EffectFrame* frame) {
+        if (frame) for (auto& batch : frame->batches)
+            if (!Lookup(batch.texture)) batch.texture = nullptr;
+        scene_.SetEffects(frame);
+    }
+#endif
     void OpenWorld(const SurfaceArchive& archive);
     void CaptureFrame(std::filesystem::path path) { scene_.Capture(std::move(path)); }
     void CloseWorld() noexcept;
