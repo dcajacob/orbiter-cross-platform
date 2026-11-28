@@ -138,6 +138,9 @@ def main():
     config = (root / "inputs/flight.cfg").read_bytes()
     if not re.search(rb"^\s*EnableParticleStreams\s*=\s*TRUE\s*$", config, re.M | re.I):
         raise ValueError("The common flight suite requires particle streams enabled")
+    if not re.search(rb"^\s*EnableLocalLights\s*=\s*TRUE\s*$", config, re.M | re.I):
+        raise ValueError("The common flight suite requires vessel local lighting enabled")
+    report["local_lights_enabled"] = True
     config_hash = hashlib.sha256(config).hexdigest()
     report["particles_enabled"] = True
     scenario_hashes = {case: set() for case in FLIGHTS}

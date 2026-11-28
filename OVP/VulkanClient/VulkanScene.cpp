@@ -217,8 +217,8 @@ void Scene::Open(SDL_Window* window, bool trace)
             Shader(device_, code, sizeof(code), stage, samplers, uniforms), release);
     };
     const auto vertex = shader(Ship_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
-    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+    const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
+    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
 #ifndef _WIN32
     const auto fxVertex = shader(Effect_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fxFragment = shader(Effect_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
@@ -874,6 +874,8 @@ void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands,
         bodyProjection.light[i] = float(view.sun.data[i]);
     }
     bodyProjection.projection[14] = 0.1f;
+    const auto local = localLights_.ForReceiver(bodyProjection.projection);
+    SDL_PushGPUFragmentUniformData(commands, 1, &local, sizeof(local));
     bodyProjection.light[3] = view.atmosphere ? 0.0f : 1.0f;
     const auto air = Atmosphere(view);
     SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
@@ -987,6 +989,8 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     const auto air = Atmosphere(view);
     SDL_BindGPUGraphicsPipeline(pass, pavement_);
     SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
+    const auto groundLights = localLights_.ForReceiver(surface.projection);
+    SDL_PushGPUFragmentUniformData(commands, 1, &groundLights, sizeof(groundLights));
     for (auto kind : {DrawPass::BaseTile, DrawPass::Pavement}) {
         for (const auto& entry : bases_) DrawMesh(pass, commands, entry.second.mesh, kind);
     }
@@ -1011,8 +1015,12 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     for (auto kind : {DrawPass::Opaque, DrawPass::Translucent}) {
         SDL_BindGPUGraphicsPipeline(pass, kind == DrawPass::Opaque ? opaque_ : translucent_);
         SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
+        SDL_PushGPUFragmentUniformData(commands, 1, &groundLights, sizeof(groundLights));
         for (const auto& entry : bases_) DrawMesh(pass, commands, entry.second.mesh, kind);
         for (const auto& draw : ships) {
+            const auto lamps = localLights_.ForReceiver(draw.uniform.projection,
+                oapiCameraInternal() && draw.handle == oapiGetFocusObject());
+            SDL_PushGPUFragmentUniformData(commands, 1, &lamps, sizeof(lamps));
             SDL_PushGPUVertexUniformData(commands, 0, &draw.uniform, sizeof(draw.uniform));
             DrawMesh(pass, commands, ships_.at(draw.handle).mesh, kind);
         }

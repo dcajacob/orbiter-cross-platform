@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#define ORBITER_LIGHTS_GLSL
+#include "SceneLocalLights.inc"
 layout(location=0) in vec2 texcoord;
 layout(location=1) in vec3 surfaceNormal;
 layout(location=2) in float distanceAlongView;
@@ -69,5 +72,8 @@ void main() {
         if (material.emission.a == 1.0) lit = mix(lit, vec3(0.42, 0.61, 0.80), haze);
         if (material.emission.a == 2.0) alpha *= 1.0 - haze;
     }
+    if (material.emission.a < 1.5)
+        lit = LitByVessels(lit, toEye, surfaceNormal, texel.rgb*material.diffuse.rgb,
+                           material.specular.rgb, material.specular.w);
     color = vec4(lit, alpha);
 }

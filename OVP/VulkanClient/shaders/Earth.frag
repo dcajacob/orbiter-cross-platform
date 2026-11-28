@@ -1,5 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define ORBITER_LIGHTS_GLSL
+#include "SceneLocalLights.inc"
 #include "EarthAir.glsl"
 #define CLOUD_SLOT 1
 #include "CloudView.glsl"
@@ -19,5 +21,6 @@ void main() {
         if (distanceToCloud > 0.0 && day > 0.0)
             ground *= 1.0 - air.clouds.w * cloudDensity(groundPoint + distanceToCloud*air.sunlight.xyz);
     }
+    ground = LitByVessels(ground, toEye, surfaceNormal, texture(surfaceTile,texcoord).rgb, vec3(0), 0);
     color = vec4(cloudView(ray, rangeKm, aerialColor(ray,rangeKm,ground)),1.0);
 }

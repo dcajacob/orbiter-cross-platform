@@ -69,6 +69,7 @@ public:
     void Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows);
     using SurfaceArchive = std::function<std::filesystem::path(const char*)>;
 #ifndef _WIN32
+    void GatherLocalLights(bool enabled, unsigned limit) { scene_.GatherLocalLights(enabled, limit); }
     void SetEffects(orbiter::production::EffectFrame* frame) {
         if (frame) for (auto& batch : frame->batches)
             if (!Lookup(batch.texture)) batch.texture = nullptr;

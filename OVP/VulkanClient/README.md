@@ -232,6 +232,8 @@ after the source with a `.spv` suffix.
 
 ## Linux
 
+Set `EnableLocalLights = TRUE` to illuminate vessels, bases and terrain with registered vessel point lights and spotlights. The switch is independent of the particle-stream setting.
+
 The common Linux build draws vessel exhaust flames and particle streams. Set
 `EnableParticleStreams = TRUE` to display smoke, exhaust particles and reentry
 streams from the vessel's registered definitions.

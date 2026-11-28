@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 #include "SceneFrame.h"
+#include "Production/SceneLocalLights.h"
 #ifndef _WIN32
 #include "Production/FlightEffects.h"
 #endif
@@ -105,6 +106,7 @@ class Scene {
 public:
     Scene() = default;
 #ifndef _WIN32
+    void GatherLocalLights(bool enabled, unsigned limit) { localLights_.Gather(enabled, limit); }
     void SetEffects(const orbiter::production::EffectFrame* frame) { effects_ = frame; }
 #endif
 
@@ -179,6 +181,7 @@ private:
     std::vector<PanelBatch> panelBatches_;
     std::map<const TextureData*, PanelTexture> panelTextures_;
     TextureData panelWhite_;
+    SceneLocalLights localLights_;
     SDL_GPUBuffer* effectsBuffer_ = nullptr;
     SDL_GPUGraphicsPipeline* effectsAlpha_ = nullptr;
     SDL_GPUGraphicsPipeline* effectsAdd_ = nullptr;

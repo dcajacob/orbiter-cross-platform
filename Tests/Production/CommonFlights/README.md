@@ -87,3 +87,14 @@ wheel brakes. Each flight uses its own private Wayland seat and event device.
 When building a kit for a saved setup, pass `--joystick-profile` to
 `package_linux_kit.py`. Its `fly` entry point uses the included mapping by
 default. Set `ORBITER_CONFIG` to an existing config path to use its own sidecar.
+
+## Runway local lighting
+
+The common flight configuration enables both vessel lights and particle streams.
+Run the same DG-S runway start with each local-light setting using a fresh output directory.
+
+```sh
+python3 "$suite/check_local_lights.py" --root "$work" --cache "$cache" --output "$work/light-controls"
+```
+
+Each renderer saves both backbuffers at eight simulation seconds with both main engines at full thrust. The check measures near and distant pavement, compares the lit pavement to OpenGL, and verifies that the two flight-state traces match byte for byte.

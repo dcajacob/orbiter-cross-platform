@@ -24,8 +24,8 @@ foreach(shader IN LISTS shader_sources)
     list(APPEND shader_objects "${object}")
     if(NOT ORBITER_VULKAN_PREBUILT_SHADERS)
         add_custom_command(OUTPUT "${object}"
-            COMMAND "${GLSLANG_VALIDATOR}" -V "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${object}"
-            DEPENDS "shaders/${shader}" shaders/EarthAir.glsl shaders/CloudView.glsl VERBATIM)
+            COMMAND "${GLSLANG_VALIDATOR}" -V "-I${ORBITER_VULKAN_SOURCE_ROOT}/Src/Orbiter/Production" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${object}"
+            DEPENDS "shaders/${shader}" shaders/EarthAir.glsl shaders/CloudView.glsl "${ORBITER_VULKAN_SOURCE_ROOT}/Src/Orbiter/Production/SceneLocalLights.inc" VERBATIM)
     endif()
 endforeach()
 

@@ -81,10 +81,7 @@ Scene::Scene (int w, int h)
 	if (!g_client->GetRenderParam (RP_MAXLIGHTS, &maxlight)) maxlight = 8;
 	int maxlight_request = *(int*)g_client->GetConfigParam (CFGPRM_MAXLIGHT);
 	if (maxlight_request) maxlight = std::min (maxlight, maxlight_request);
-	locallight = *(bool*)g_client->GetConfigParam (CFGPRM_LOCALLIGHT);
-	locallight = true;
-	if (locallight)
-		lightlist = new LIGHTLIST[maxlight];
+	lightlist = new LIGHTLIST[maxlight];
 	memset (&bg_rgba, 0, sizeof (VECTOR3));
 	InitResources();
 	//cspheremgr = new CSphereManager (_gc, this);
@@ -104,7 +101,7 @@ Scene::~Scene ()
 			delete pstream[j];
 		delete []pstream;
 	}
-	if (locallight) delete []lightlist;
+	delete []lightlist;
 	ExitResources();
 }
 
@@ -404,6 +401,7 @@ void Scene::Render (bool cockpitOverlay)
 
 	Renderer::SetLight(light);
 	int nlight = 1;
+	locallight = *static_cast<const bool*>(g_client->GetConfigParam(CFGPRM_LOCALLIGHT));
 
 	if (locallight) {
 		int j, k;

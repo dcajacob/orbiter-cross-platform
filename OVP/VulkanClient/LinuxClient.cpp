@@ -205,6 +205,8 @@ public:
         const auto& context = GetNativeRenderContext();
         // Fixed steps accumulate roundoff at capture boundaries (e.g. 160 x 0.05 s).
         const bool capture = capturePending_ && oapiGetSimTime() + 1e-9 >= context.captureTime;
+        const auto& visual = context.configuration->CfgVisualPrm;
+        scene_.GatherLocalLights(loaded_ && visual.bLocalLight, visual.MaxLight);
         if (loaded_) {
             auto& frame = effects_.Build(exhaustTexture_,trailTexture_);
             scene_.SetEffects(&frame);
