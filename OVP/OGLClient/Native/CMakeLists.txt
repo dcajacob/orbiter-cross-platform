@@ -43,6 +43,7 @@ set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 set(GLFW_LIBRARY_TYPE STATIC CACHE STRING "" FORCE)
 FetchContent_Declare(glfw URL "${ORBITER_RENDERER_DEPENDENCIES}/glfw.tar.gz"
+    PATCH_COMMAND patch -p1 -i "${ORBITER_SOURCE_ROOT}/cmake/glfw-linux-joystick-rescan.patch"
     URL_HASH SHA256=5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(glm freetype soil2 nanovg libnsbmp imgui zlib glfw)

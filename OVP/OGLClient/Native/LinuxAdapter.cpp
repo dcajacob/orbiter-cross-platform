@@ -6,6 +6,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "Production/NativeCockpitUi.h"
+#include "Production/LinuxJoystickControls.h"
 #endif
 #include "OGLClient.h"
 #include "Scene.h"
@@ -145,7 +146,10 @@ const std::map<int,unsigned> keyCodes={
 std::vector<FlightKeyEvent> keyEvents;
 bool guiInitialized=false;
 bool glfwInitialized=false;
-orbiter::production::NativeJoystickState cockpitJoystick;
+#if ORBITER_BUILD_NATIVE_COCKPIT
+orbiter::production::LinuxJoystickControls cockpitJoystick;
+std::vector<unsigned char> joystickButtons;
+#endif
 int joystickDevice=-1;float initialThrottle=0,lastThrottle=0;bool armed=false,throttleSeen=false;
 int engineeringWindowScale=1;
 int requestedWindowWidth=1280,requestedWindowHeight=720;
@@ -237,7 +241,10 @@ void OGLClient::Open()
             priming<<"{\"blank_presents_before_engine_scene\":"<<primingPresents<<"}\n";
         }
     }
-    cockpitJoystick.Reset();
+#if ORBITER_BUILD_NATIVE_COCKPIT
+    cockpitJoystick.Open();
+    glfwSetJoystickCallback([](int slot, int) { cockpitJoystick.DeviceChanged(slot); });
+#endif
     scroll=0;dragging=false;keyEvents.clear();mouseEvents.clear();joystickDevice=-1;armed=false;throttleSeen=false;
     glfwSetKeyCallback(nativeWindow,[](GLFWwindow*,int key,int,int action,int) {
         if(action==GLFW_REPEAT)return;
@@ -309,17 +316,24 @@ RenderInput OGLClient::Poll()
         for(auto pair:keyCodes)if(glfwGetKey(nativeWindow,pair.first)==GLFW_PRESS)input.flight.keys[pair.second]=char(0x80);
         input.flight.events.swap(keyEvents);
 #if ORBITER_BUILD_NATIVE_COCKPIT
-        auto& render=GetNativeRenderContext();
-        const auto& prm=render.configuration->CfgJoystickPrm;
-        int device=prm.Joy_idx>0 && prm.Joy_idx<=GLFW_JOYSTICK_LAST+1 ? int(prm.Joy_idx)-1 : -1;
-        if(device>=0 && !glfwJoystickPresent(device))device=-1;
-        int count=0,buttonsCount=0;
-        const float* axes=device>=0 ? glfwGetJoystickAxes(device,&count) : nullptr;
-        const auto* buttons=device>=0 ? glfwGetJoystickButtons(device,&buttonsCount) : nullptr;
-        cockpitJoystick.Poll(device,axes,count,render.joystickTwistAxis,
-            NativeThrottleAxis(prm.ThrottleAxis,render.joystickThrottleAxis),
-            prm.Deadzone,prm.ThrottleSaturation,prm.bThrottleIgnore,input.flight);
-        input.flight.alternate=buttonsCount>2 && buttons[2]==GLFW_PRESS;
+        int slot = cockpitJoystick.SelectedSlot(glfwGetJoystickGUID);
+        if (slot >= 0 && !glfwJoystickPresent(slot)) slot = -1;
+        int axisCount=0, buttonCount=0, hatCount=0;
+        // Each GLFW query may notice a disconnect and invalidate earlier samples.
+        std::array<char,33> guid{};
+        if (const char* id = slot >= 0 ? glfwGetJoystickGUID(slot) : nullptr)
+            std::copy_n(id, 32, guid.data());
+        const auto* hats = guid[0] ? glfwGetJoystickHats(slot, &hatCount) : nullptr;
+        const unsigned hat = hats && hatCount ? hats[0] : 0;
+        const auto* buttons = guid[0] ? glfwGetJoystickButtons(slot, &buttonCount) : nullptr;
+        if (buttons)
+            joystickButtons.assign(buttons, buttons+buttonCount);
+        else
+            joystickButtons.clear();
+        const auto* axes = guid[0] ? glfwGetJoystickAxes(slot, &axisCount) : nullptr;
+        cockpitJoystick.Poll(axes ? slot : -1, axes ? guid.data() : nullptr, axes, axisCount,
+                             axes ? joystickButtons.data() : nullptr, int(joystickButtons.size()),
+                             buttonCount-4*hatCount, hat, input);
 #else
         auto& device=joystickDevice;
         int selected=-1;for(int j=GLFW_JOYSTICK_1;j<=GLFW_JOYSTICK_LAST;++j)if(glfwJoystickPresent(j)){selected=j;break;}
@@ -336,7 +350,12 @@ RenderInput OGLClient::Poll()
             }
         }
 #endif
-    } else keyEvents.clear();
+    } else {
+        keyEvents.clear();
+#if ORBITER_BUILD_NATIVE_COCKPIT
+        cockpitJoystick.Suspend();
+#endif
+    }
     double x,y;glfwGetCursorPos(nativeWindow,&x,&y);
     bool down=glfwGetMouseButton(nativeWindow,GLFW_MOUSE_BUTTON_RIGHT)==GLFW_PRESS;
     if(down && dragging) {input.yaw=(x-lastX)*-0.005;input.pitch=(y-lastY)*-0.005;}

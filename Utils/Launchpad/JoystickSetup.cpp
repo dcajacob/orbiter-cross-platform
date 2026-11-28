@@ -1,10 +1,11 @@
 // Licensed under the MIT License
 #include "JoystickSetup.h"
-#include "JoystickMapping.h"
+#include "Production/JoystickMapping.h"
 #include "JoystickShortcutDialog.h"
 #include "Production/NativeJoystick.h"
-#include "VelocityOneTouchpad.h"
+#include "Production/VelocityOneTouchpad.h"
 
+#include <GLFW/glfw3.h>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -228,7 +229,7 @@ private:
             const QSignalBlocker guard(device);
             device->clear();
             int selected = -1;
-            const auto preferred = initial ? initial->ConnectedSlot() : -1;
+            const auto preferred = initial ? initial->ConnectedSlot([](int slot) { return glfwGetJoystickGUID(slot); }) : -1;
             for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
                 const auto *guid = glfwGetJoystickGUID(id);
                 if (!guid)

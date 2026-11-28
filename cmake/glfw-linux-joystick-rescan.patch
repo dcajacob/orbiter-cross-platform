@@ -1,0 +1,129 @@
+--- a/src/linux_joystick.c
++++ b/src/linux_joystick.c
+@@ -265,10 +265,56 @@
+ //////                       GLFW internal API                      //////
+ //////////////////////////////////////////////////////////////////////////
+ 
++static int scanJoystickDirectory(void)
++{
++    int count = 0;
++
++    DIR* dir = opendir("/dev/input");
++    if (dir)
++    {
++        struct dirent* entry;
++
++        while ((entry = readdir(dir)))
++        {
++            regmatch_t match;
++
++            if (regexec(&_glfw.linjs.regex, entry->d_name, 1, &match, 0) != 0)
++                continue;
++
++            char path[PATH_MAX];
++
++            snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
++
++            if (openJoystickDevice(path))
++                count++;
++        }
++
++        closedir(dir);
++    }
++
++    // Continue with no joysticks if enumeration fails
++    return count;
++}
++
+ void _glfwDetectJoystickConnectionLinux(void)
+ {
+-    if (_glfw.linjs.inotify <= 0)
++    // Orbiter: Linux can run out of per-user inotify watches. Keep the
++    // controller reconnectable without changing system-wide quotas.
++    if (_glfw.linjs.watch < 0)
++    {
++        const uint64_t now = _glfwPlatformGetTimerValue();
++        if (now >= _glfw.linjs.nextScan)
++        {
++            _glfw.linjs.nextScan = now + _glfwPlatformGetTimerFrequency() / 2;
++            for (int jid = 0; jid <= GLFW_JOYSTICK_LAST; jid++)
++            {
++                if (_glfw.joysticks[jid].connected)
++                    _glfwPollJoystickLinux(&_glfw.joysticks[jid], _GLFW_POLL_PRESENCE);
++            }
++            scanJoystickDirectory();
++        }
+         return;
++    }
+ 
+     ssize_t offset = 0;
+     char buffer[16384];
+@@ -312,8 +358,9 @@
+ {
+     const char* dirname = "/dev/input";
+ 
++    _glfw.linjs.watch = -1;
+     _glfw.linjs.inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+-    if (_glfw.linjs.inotify > 0)
++    if (_glfw.linjs.inotify >= 0)
+     {
+         // HACK: Register for IN_ATTRIB to get notified when udev is done
+         //       This works well in practice but the true way is libudev
+@@ -332,33 +379,7 @@
+         return GLFW_FALSE;
+     }
+ 
+-    int count = 0;
+-
+-    DIR* dir = opendir(dirname);
+-    if (dir)
+-    {
+-        struct dirent* entry;
+-
+-        while ((entry = readdir(dir)))
+-        {
+-            regmatch_t match;
+-
+-            if (regexec(&_glfw.linjs.regex, entry->d_name, 1, &match, 0) != 0)
+-                continue;
+-
+-            char path[PATH_MAX];
+-
+-            snprintf(path, sizeof(path), "%s/%s", dirname, entry->d_name);
+-
+-            if (openJoystickDevice(path))
+-                count++;
+-        }
+-
+-        closedir(dir);
+-    }
+-
+-    // Continue with no joysticks if enumeration fails
+-
++    const int count = scanJoystickDirectory();
+     qsort(_glfw.joysticks, count, sizeof(_GLFWjoystick), compareJoysticks);
+     return GLFW_TRUE;
+ }
+@@ -372,9 +393,9 @@
+             closeJoystick(js);
+     }
+ 
+-    if (_glfw.linjs.inotify > 0)
+-    {
+-        if (_glfw.linjs.watch > 0)
++    if (_glfw.linjs.inotify >= 0)
++    {
++        if (_glfw.linjs.watch >= 0)
+             inotify_rm_watch(_glfw.linjs.inotify, _glfw.linjs.watch);
+ 
+         close(_glfw.linjs.inotify);
+--- a/src/linux_joystick.h
++++ b/src/linux_joystick.h
+@@ -49,6 +49,7 @@
+ {
+     int                     inotify;
+     int                     watch;
++    uint64_t                nextScan;
+     regex_t                 regex;
+     GLFWbool                regexCompiled;
+     GLFWbool                dropped;

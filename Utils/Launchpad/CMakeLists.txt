@@ -20,7 +20,7 @@ target_link_libraries(orbiter-launchpad PRIVATE Qt6::Widgets)
 set_target_properties(orbiter-launchpad PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Orbiter Launchpad")
 
 # The joystick editor shares the mapped-input implementation with the simulator.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../OVP/OGLClient/Native/JoystickMapping.h")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../Src/Orbiter/Production/JoystickMapping.h")
     if(POLICY CMP0135)
         cmake_policy(SET CMP0135 NEW)
     endif()
@@ -34,12 +34,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/..
     set(GLFW_INSTALL OFF CACHE BOOL "Install GLFW with Launchpad" FORCE)
     set(GLFW_LIBRARY_TYPE STATIC CACHE STRING "Launchpad GLFW linkage" FORCE)
     FetchContent_Declare(glfw URL "${ORBITER_GLFW_ARCHIVE}"
+        PATCH_COMMAND patch -p1 -i "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/glfw-linux-joystick-rescan.patch"
         URL_HASH SHA256=5234f4f29473e9a06bc7847d8371858dd135d38466eeeaa652fdc9f8f9ff0c20)
     FetchContent_MakeAvailable(glfw)
     target_sources(orbiter-launchpad PRIVATE JoystickSetup.cpp JoystickShortcutDialog.cpp
         ../../Src/Orbiter/Keymap.cpp ../../Src/Orbiter/ConfigFile.cpp)
     target_include_directories(orbiter-launchpad PRIVATE
-        ../../OVP/OGLClient/Native ../../Src/Orbiter ../../Orbitersdk/include)
+        ../../Src/Orbiter ../../Orbitersdk/include)
     target_compile_definitions(orbiter-launchpad PRIVATE GLFW_INCLUDE_NONE ORBITER_LAUNCHPAD_JOYSTICK)
     target_link_libraries(orbiter-launchpad PRIVATE glfw)
 endif()

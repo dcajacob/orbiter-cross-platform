@@ -1,6 +1,7 @@
 // Licensed under the MIT License
 #include "CockpitSketchpad.h"
 #include "OrbiterNativeBuild.h"
+#include "Production/SdlFlightJoystick.h"
 #include "Production/ModuleBootstrap.h"
 #include "Production/FlightKeys.h"
 #include "Production/NativeAbi.h"
@@ -85,6 +86,7 @@ public:
     {
         Require(SDL_InitSubSystem(SDL_INIT_VIDEO), "Initialize Vulkan window");
         initialized_ = true;
+        joystick_.Open();
         scene_.SetPilotRegistration([](OBJHANDLE h,VISHANDLE v) {
             if (v) RenderRegisterVisual(h,v); else RenderUnregisterVisual(h);
         });
@@ -124,6 +126,10 @@ public:
             if (guiReady_) ImGui_ImplSDL3_ProcessEvent(&event);
 #endif
             switch (event.type) {
+            case SDL_EVENT_JOYSTICK_ADDED:
+            case SDL_EVENT_JOYSTICK_REMOVED:
+                joystick_.Refresh();
+                break;
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 input.close = true;
@@ -170,6 +176,7 @@ public:
             const auto* pressed = SDL_GetKeyboardState(nullptr);
             for (const auto& key : flightKeys) input.flight.keys[key.key] = pressed[key.scan] ? char(0x80) : 0;
         }
+        joystick_.Poll(!captureKeys && SDL_GetKeyboardFocus() == window_, input);
         SDL_GetWindowSizeInPixels(window_, &input.width, &input.height);
         return input;
     }
@@ -208,6 +215,7 @@ public:
         scene_.Close();
         if (window_) SDL_DestroyWindow(window_);
         window_ = nullptr;
+        joystick_.Close();
         if (initialized_) SDL_QuitSubSystem(SDL_INIT_VIDEO);
         initialized_ = false;
     }
@@ -336,7 +344,7 @@ public:
     void DeleteVessel(OBJHANDLE handle) override { scene_.RemoveVessel(handle); }
     void StoreMesh(MESHHANDLE, const char*) override {}
     void VisualEvent(OBJHANDLE, VISHANDLE, oapi::UInt32, std::uintptr_t) override {}
-    std::vector<NativeJoystickDevice> Joysticks() const override { return {}; }
+    std::vector<NativeJoystickDevice> Joysticks() const override { return joystick_.Devices(); }
     bool clbkSetSurfaceColourKey(SURFHANDLE, oapi::UInt32) override { return false; }
     std::unique_ptr<NativeGraphicsContext> SaveGraphicsContext() override { return {}; }
     std::unique_ptr<NativeGraphicsContext> ActivateMainGraphicsContext() override { return {}; }
@@ -400,6 +408,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     bool guiReady_ = false;
+    SdlFlightJoystick joystick_;
     bool initialized_ = false;
     bool loaded_ = false;
     bool capturePending_ = false;

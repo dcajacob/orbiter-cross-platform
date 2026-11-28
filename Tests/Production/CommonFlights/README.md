@@ -50,3 +50,31 @@ compositor's event log.
 python3 "$suite/check_dialog_flight.py" --engine "$work/engine" \
   --assets "$work/assets" --cache "$cache" --output "$work/dialogs"
 ```
+
+## Saved Linux controller profile
+
+The OpenGL, Vulkan and native D3D9 modules load the Launchpad mapping beside
+the active simulator configuration. For example, a flight launched with
+`--config flight.cfg` reads `flight.cfg.joystick`. A mapped VelocityOne uses
+the saved GUID, axes, direction, button chords and camera controls on each
+renderer. The controls arm after centering the stick and moving the throttle.
+
+The Linux tests below create and destroy their own kernel input devices. The
+test account needs access to `/dev/uinput`, its resulting evdev nodes, the Intel
+GPU and the existing private Weston fixture. Use fresh output directories on
+the build SSD. When running the focused control test, keep the selected
+profile unambiguous if another stick with the same USB identity is connected.
+
+```sh
+export TMPDIR="$work" VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
+python3 "$suite/joystick/check.py" --engine "$work/engine" --assets "$work/assets" \
+  --cache "$cache" --output "$work/control-checks"
+python3 "$suite/joystick/fly_circuit.py" --engine "$work/engine" --assets "$work/assets" \
+  --cache "$cache" --output "$work/joystick-circuits"
+```
+
+The first test checks controller inputs, actual main thrust, dialog focus,
+cockpit camera motion, mapped keys and hotplug. The second routes the stock
+DG-S runway circuit's pitch, roll, yaw and throttle demands through each
+renderer’s live joystick polling. Its script operates the landing gear and
+wheel brakes. Each flight uses its own private Wayland seat and event device.

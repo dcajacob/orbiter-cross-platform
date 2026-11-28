@@ -128,6 +128,7 @@ struct NativeRenderContext {
     bool optionsUsed=false;
     int joystickThrottleAxis=-1,joystickTwistAxis=2;
     std::filesystem::path evidence;double captureTime=0;
+    bool joystickThrottleInverted=false;
 };
 ORBITER_PRODUCTION_API NativeRenderContext* BindNativeRenderContext(NativeRenderContext*);
 ORBITER_PRODUCTION_API Pane* ActiveCockpitPane();

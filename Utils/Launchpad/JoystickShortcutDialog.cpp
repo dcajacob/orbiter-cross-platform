@@ -1,6 +1,6 @@
 // Licensed under the MIT License
 #include "JoystickShortcutDialog.h"
-#include "JoystickMapping.h"
+#include "Production/JoystickMapping.h"
 
 #include <QComboBox>
 #include <QCoreApplication>
