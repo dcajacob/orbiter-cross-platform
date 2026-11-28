@@ -44,3 +44,7 @@ notices beside its shaders. Program/data licensing is recorded separately in
 This software uses FreeType. Portions of this software are copyright © 2024
 The FreeType Project (www.freetype.org). All rights reserved. See the bundled
 FreeType License and the original dependency notices in `Licenses/`.
+
+The native virtual cockpit HUD uses the shared Lekton Bold glyph atlas in
+`OVP/VulkanClient/CockpitFont.png`. The runtime includes its SIL Open Font
+License in `NativeModules/Graphics/Licenses/Lekton-OFL.txt`.

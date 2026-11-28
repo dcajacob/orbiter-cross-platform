@@ -80,6 +80,7 @@ file(MAKE_DIRECTORY "${native_notices}")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../ATTRIBUTION.md" "${native_notices}/OpenGL-ATTRIBUTION.md" COPYONLY)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../dependencies.lock.json" "${native_notices}/dependencies.lock.json" COPYONLY)
 configure_file("${ORBITER_SOURCE_ROOT}/LICENSE" "${native_notices}/Orbiter-MIT.txt" COPYONLY)
+configure_file("${ORBITER_SOURCE_ROOT}/Extern/imgui/Lekton - SIL License.txt" "${native_notices}/Lekton-OFL.txt" COPYONLY)
 foreach(notice "${glm_SOURCE_DIR}/copying.txt" "${freetype_SOURCE_DIR}/docs/FTL.TXT"
     "${nanovg_SOURCE_DIR}/LICENSE.txt" "${libnsbmp_SOURCE_DIR}/COPYING" "${soil2_SOURCE_DIR}/README.md"
     "${imgui_SOURCE_DIR}/LICENSE.txt" "${glfw_SOURCE_DIR}/LICENSE.md" "${zlib_SOURCE_DIR}/zlib.h")
