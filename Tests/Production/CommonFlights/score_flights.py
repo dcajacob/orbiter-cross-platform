@@ -8,7 +8,9 @@ import json
 import math
 import re
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageStat
+
+from collect_flights import picture
 
 
 LANES = ("opengl", "vulkan", "d3d9")
@@ -32,6 +34,29 @@ def visible_mfds(run, lane):
     active = all(n > 100 for snap in evidence.values() for n in snap["green_pixels"])
     changed = all(a != b for a, b in zip(evidence[20]["sha256"], evidence[50]["sha256"]))
     return {"passed": active and changed, "rectangles_top_down": rectangles, "samples": evidence}
+
+
+def lunar_view(run, lane):
+    # At this fixed stock camera position the bottom 220 rows look onto the pad
+    # and foreground. This scene-specific check excludes the sky and glider.
+    pixels = picture(run, lane, "moon").crop((0, 500, 1280, 720)).tobytes()
+    bright = sum(max(r,g,b) > 24 for r,g,b in zip(pixels[::3],pixels[1::3],pixels[2::3]))
+    fraction = bright / (1280 * 220)
+    view = {"foreground_fraction_above_24": fraction, "passed": fraction > 0.5}
+    if lane != "opengl":
+        row = min(read_rows(run/"frames.csv"), key=lambda r: abs(float(r["sim_seconds"]) - 308720.8527))
+        view["terrain_draws"] = int(row["terrain_draws"])
+        view["passed"] = view["passed"] and view["terrain_draws"] > 0
+    return view
+
+
+def shuttle_view(run, lane):
+    # A recorded sample of the same hull panel across the three pilot frames.
+    # Its absolute physical brightness needs an independent reference image.
+    rect = (761, 363, 789, 391)
+    sample = picture(run, lane, "atlantis").crop(rect)
+    rgb = ImageStat.Stat(sample).median
+    return {"rect_top_down": rect, "median_rgb": rgb, "near_black": max(rgb) < 8}
 
 
 def read_rows(file):
@@ -106,7 +131,7 @@ def main():
     spec = importlib.util.spec_from_file_location("cockpit_docking", root / "inputs/check_cockpit_docking.py")
     checks = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checks)
-    report = {"lanes": {}, "flight_state_vs_vulkan": {}}
+    report = {"lanes": {}, "flight_state_vs_vulkan": {}, "flight_matrix": {}}
     host_hashes, sdk_hashes, configs = set(), set(), set()
     scenario_hashes = {case: set() for case in FLIGHTS}
     for lane in LANES:
@@ -133,9 +158,22 @@ def main():
         if len(module_hashes) != 1:
             raise ValueError(f"The graphics module changed between {lane} flights")
         docking = checks.docking(run/"iss", run/"iss-reopen", run/"iss/docked.scn", run/"iss-reopen/undocked.scn")
+        moon = scored_moon(run/"moon")
+        moon["playback_passed"] = moon["passed"]
+        moon["visible_landing_site"] = lunar_view(run/"moon", lane)
+        moon["passed"] = moon["playback_passed"] and moon["visible_landing_site"]["passed"]
+        arm = scored_arm(run/"atlantis")
+        arm["hull_sample"] = shuttle_view(run/"atlantis", lane)
         report["lanes"][lane] = dict(runway=scored_runway(run/"runway"), vc=vc, iss=docking,
-            atlantis=scored_arm(run/"atlantis"), moon=scored_moon(run/"moon"),
+            atlantis=arm, moon=moon,
             atlantis_sparse=scored_arm(root/"final-sparse"/lane/"atlantis"), launches=receipts)
+        results = report["lanes"][lane]
+        report["flight_matrix"][lane] = {
+            "runway_passed": results["runway"]["passed"], "virtual_cockpit_passed": vc["passed"],
+            "iss_dock_reopen_undock_passed": docking["passed"], "atlantis_maneuver_passed": arm["passed"],
+            "atlantis_hull_near_black": arm["hull_sample"]["near_black"],
+            "atlantis_every_fourth_tick_passed": results["atlantis_sparse"]["passed"],
+            "brighton_beach_playback_and_view_passed": moon["passed"]}
         if lane != "vulkan":
             report["flight_state_vs_vulkan"][lane] = {
                 case:compare_traces(run/case/"flight-state.csv", root/"final/vulkan"/case/"flight-state.csv") for case in FLIGHTS}
