@@ -107,6 +107,9 @@ public:
     virtual oapi::ParticleStream* Exhaust(PARTICLESTREAMSPEC*,OBJHANDLE,const double*,const VECTOR3*,const VECTOR3*)=0;
     virtual oapi::ParticleStream* Exhaust(PARTICLESTREAMSPEC*,OBJHANDLE,const double*,const VECTOR3&,const VECTOR3&)=0;
     virtual oapi::ParticleStream* Reentry(PARTICLESTREAMSPEC*,OBJHANDLE)=0;
+    // Some vessel modules read animated LOCALVERTEXLIST points during physics.
+    // Give clients an end-of-step CPU update even between display frames.
+    virtual void UpdatePhysicsVisuals() {}
 };
 struct NativeRenderContext {
     CustomCommands customCommands;

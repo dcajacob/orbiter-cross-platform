@@ -78,6 +78,7 @@ public:
     int EditGroup(DEVMESHHANDLE, unsigned, GROUPEDITSPEC*);
     int SetMaterial(DEVMESHHANDLE, unsigned, const MATERIAL*);
     bool SetTexture(DEVMESHHANDLE, unsigned, SURFHANDLE);
+    void UpdateAttachmentPoses();
     void RemoveVessel(OBJHANDLE) noexcept;
     bool Present(unsigned width, unsigned height, bool vesselShadows, const std::vector<CockpitDisplay>&);
     std::string FlightTitle() const;
@@ -97,6 +98,7 @@ private:
     bool UpdateBases(const VECTOR3& eye);
     struct VesselVisual {
         VesselPose pose;
+        bool poseUploadPending = false;
         // An engaged null handle denotes an exterior, load-on-demand mesh.
         std::vector<std::optional<MESHHANDLE>> meshSlots;
         std::vector<CockpitDisplay> displays;

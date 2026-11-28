@@ -175,18 +175,16 @@ public:
     }
 
     void Resize(int width, int height) override { width_ = width; height_ = height; }
-    void PostCreation() override {}
-    void Render() override
+    void PostCreation() override
     {
-        scene_.BeginPanelFrame();
-        if (!loaded_) {
-            scene_.OpenWorld([&](const char* name) {
-                char path[4096] = {};
-                return RenderTexturePath(name, path, true) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
-            });
-            loaded_ = true;
-        }
+        scene_.OpenWorld([&](const char* name) {
+            char path[4096] = {};
+            return RenderTexturePath(name, path, true) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
+        });
+        loaded_ = true;
     }
+    void UpdatePhysicsVisuals() override { scene_.UpdateAttachmentPoses(); }
+    void Render() override { scene_.BeginPanelFrame(); }
 
     bool Present() override
     {

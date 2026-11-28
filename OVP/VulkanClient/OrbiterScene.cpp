@@ -702,6 +702,31 @@ void OrbiterScene::CloseWorld() noexcept
     distant_.clear();
 }
 
+void OrbiterScene::UpdateAttachmentPoses()
+{
+    for (unsigned i = 0; i < oapiGetVesselCount(); ++i) {
+        const auto handle = oapiGetVesselByIndex(i);
+        const auto* vessel = oapiGetVesselInterface(handle);
+        if (!vessel) continue;
+        ANIMATION* animations = nullptr;
+        const auto count = vessel->GetAnimPtr(&animations);
+        bool hasLocalPoints = false;
+        for (unsigned j = 0; j < count && !hasLocalPoints; ++j) {
+            const auto& anim = animations[j];
+            for (unsigned k = 0; k < anim.ncomp; ++k) {
+                if (anim.comp[k]->trans->mesh == LOCALVERTEXLIST) {
+                    hasLocalPoints = true;
+                    break;
+                }
+            }
+        }
+        if (hasLocalPoints) {
+            auto& visual = vessels_[handle];
+            visual.poseUploadPending |= visual.pose.Update(*vessel);
+        }
+    }
+}
+
 OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera, const SceneFrame& groundFrame,
     const BodyView& view, unsigned height, bool vesselShadows, bool refreshShadow, bool terrainRecentered,
     const std::vector<CockpitDisplay>& displays)
@@ -746,7 +771,8 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         const bool pilotView = handle == pilot_ && oapiCameraInternal();
         static const std::vector<CockpitDisplay> noDisplays;
         RefreshMeshes(*vessel, visual, pilotView, pilotView ? displays : noDisplays);
-        const bool changed = visual.pose.Update(*vessel);
+        const bool changed = visual.pose.Update(*vessel) || visual.poseUploadPending;
+        visual.poseUploadPending = false;
         if (visual.pose.Vertices().empty()) continue;
         if (changed) scene_.SetShipPose(handle, visual.pose.Vertices());
         update.poseUploaded |= changed;

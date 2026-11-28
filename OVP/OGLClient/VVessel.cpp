@@ -14,6 +14,7 @@
 #include "glad.h"
 #include "VVessel.h"
 #include "RendererRandom.h"
+#include "../../Src/Orbiter/Production/OrbitalVesselLight.h"
 #include "OGLMesh.h"
 #include "OGLCamera.h"
 #include "Texture.h"
@@ -774,6 +775,13 @@ bool vVessel::ModLighting (OGLLight *light)
 			double phi = acos (dotp(S,P)/(s*p));          // angular distance between sun and planet
 			double ap = (psize < p ? asin(psize / p) : PI05);  // apparent size of planet disc [rad]
 
+            if (i == 0) {
+                const double fill = orbiter::production::OrbitalVesselFill(psize, p, -dotp(S, P)/(s*p));
+                if (fill > 0) {
+                    amb = fill;
+                    lightmod = true;
+                }
+            }
 			const ATMCONST *atm = (oapiGetObjectType(hP)==OBJTP_PLANET ? oapiGetPlanetAtmConstants (hP) : NULL);
 			if (atm) {  // case 1: planet has atmosphere
 				double alt = p-psize;                // vessel altitude
@@ -831,12 +839,13 @@ bool vVessel::ModLighting (OGLLight *light)
 					if (sunelev > - 14.0*RAD) {
 						double amb0 = std::min (0.7, log (atm->rho0+1.0)*0.4);
 						double alt = p-psize;
-						amb = amb0 / (alt*0.5e-4 + 1.0);
-						amb *= std::min (1.0, (sunelev+14.0*RAD)/(20.0*RAD));
-						if (!lightmod) lightmod = (amb > 0.05);
-						amb = std::max (0.0, amb-0.05);
+						double airAmb = amb0 / (alt*0.5e-4 + 1.0);
+						airAmb *= std::min (1.0, (sunelev+14.0*RAD)/(20.0*RAD));
+						if (!lightmod) lightmod = (airAmb > 0.05);
+						airAmb = std::max (0.0, airAmb-0.05);
+						amb = std::max(amb, airAmb);
 						// reduce direct light component to avoid overexposure
-						lcol *= 1.0-amb*0.5;
+						lcol *= 1.0-airAmb*0.5;
 					}
 				}
 

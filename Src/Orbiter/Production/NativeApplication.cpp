@@ -1289,7 +1289,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         if(cockpit)cockpit->Update(simt,syst);
 #endif
     }
-    void UpdateVisuals(bool) override {} // This client updates its visuals in the original Scene::Render phase, as on Windows.
+    void UpdateVisuals(bool) override { render.graphics->UpdatePhysicsVisuals(); }
     void CheckSessionLimit() override {}
     std::string Status() const {
         auto* v=render.focus->GetModuleInterface();std::ostringstream text;text.imbue(std::locale::classic());
