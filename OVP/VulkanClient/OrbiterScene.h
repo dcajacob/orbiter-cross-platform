@@ -66,7 +66,7 @@ public:
         unsigned tileCount = 0, surfaceCount = 0, buildingCount = 0;
     };
     using BaseMeshes = std::function<BaseGeometry(OBJHANDLE)>;
-    void Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows);
+    void Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows, int samples = 1);
     using SurfaceArchive = std::function<std::filesystem::path(const char*)>;
 #ifndef _WIN32
     void GatherLocalLights(bool enabled, unsigned limit) { scene_.GatherLocalLights(enabled, limit); }

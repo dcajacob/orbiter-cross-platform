@@ -212,7 +212,7 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
     return true;
 }
 
-void OrbiterScene::Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows)
+void OrbiterScene::Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows, int samples)
 {
     baseMeshes_ = std::move(baseMeshes);
     baseShadows_ = baseShadows;
@@ -233,7 +233,7 @@ void OrbiterScene::Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShad
         if (!frameTrace_) throw std::runtime_error("Cannot open Vulkan frame trace");
         frameTrace_ << "sim_seconds,interval_ms,scene_ms,terrain_ms,tiles_staged,imagery_staged,tiles_switched,pose_uploaded,shadow_drawn,base_upload_ms,base_shadow_updated,acquire_wait_ms,reanchor_ms,terrain_recentered,visible_tiles,detail_tiles,frame_slot_ms,image_acquire_ms,draw_encode_ms,present_submit_ms,terrain_draws,camera_altitude_m,earth_leaf_area,vessels_drawn,focus\n";
     }
-    scene_.Open(window, frameTrace_.is_open());
+    scene_.Open(window, frameTrace_.is_open(), samples);
     previousFrame_ = 0;
 }
 

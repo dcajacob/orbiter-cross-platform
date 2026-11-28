@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDir>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -215,13 +216,32 @@ void showFlightSettings(QWidget *parent, const SimulatorProfile &profile)
     auto *detail = addNumber(visualForm, "PlanetMaxPatchLevel", QObject::tr("Maximum planet surface detail"), 21, 1, 21, 0);
     detail->setToolTip(QObject::tr("Highest surface tile level Orbiter may use. Available detail depends on the installed planet textures."));
     QComboBox *aspectRatio = nullptr;
+    QComboBox *sceneSamples = nullptr;
     QCheckBox *fullscreen = nullptr, *vsync = nullptr;
     if (profile.native) {
         auto *video = new QWidget;
         auto *videoForm = new QFormLayout(video);
         tabs->addTab(video, QObject::tr("Video"));
 #ifdef Q_OS_LINUX
-        videoForm->addRow(QObject::tr("Graphics engine"), new QLabel(QObject::tr("OpenGL")));
+        const QString engine = profile.graphics == "vulkan" ? QStringLiteral("Vulkan")
+            : profile.graphics == "d3d9" ? QStringLiteral("D3D9 / DXVK") : QStringLiteral("OpenGL");
+        videoForm->addRow(QObject::tr("Graphics engine"), new QLabel(engine));
+        sceneSamples = new QComboBox;
+        sceneSamples->setObjectName("SceneAntialias");
+        for (int count : {1, 2, 4, 8})
+            sceneSamples->addItem(count == 1 ? QObject::tr("Off (1×)") : QObject::tr("%1× MSAA").arg(count), count);
+        auto setting = assignment(original, "SceneAntialias").captured(1);
+        if (setting.isEmpty() && profile.graphics == "d3d9") {
+            QFile legacy(QDir(profile.assets).filePath("D3D9Client.cfg"));
+            if (legacy.open(QIODevice::ReadOnly))
+                setting = assignment(QString::fromLatin1(legacy.readAll()), "SceneAntialias").captured(1);
+        }
+        bool valid = false;
+        const int samples = setting.toInt(&valid);
+        const int count = !valid ? 4 : samples >= 8 ? 8 : samples >= 4 ? 4 : samples >= 2 ? 2 : 1;
+        sceneSamples->setCurrentIndex(sceneSamples->findData(count));
+        sceneSamples->setToolTip(QObject::tr("Smooths geometry edges on compatible runtimes. Applies on the next flight, up to the GPU’s supported sample count."));
+        videoForm->addRow(QObject::tr("Anti-aliasing"), sceneSamples);
         fullscreen = new QCheckBox(QObject::tr("Fullscreen on primary display"));
         fullscreen->setObjectName("fullscreen");
         fullscreen->setToolTip(QObject::tr("Use the display’s current resolution and refresh rate."));
@@ -264,6 +284,8 @@ void showFlightSettings(QWidget *parent, const SimulatorProfile &profile)
         result.insert("UnlimitedFuel", limitedFuel->isChecked() ? "FALSE" : "TRUE");
         for (auto *flag : visualFlags)
             result.insert(flag->objectName(), flag->isChecked() ? "TRUE" : "FALSE");
+        if (sceneSamples)
+            result.insert("SceneAntialias", QString::number(sceneSamples->currentData().toInt()));
         if (fullscreen) {
             result.insert("Fullscreen", fullscreen->isChecked() ? "TRUE" : "FALSE");
             result.insert("NoVSync", vsync->isChecked() ? "FALSE" : "TRUE");

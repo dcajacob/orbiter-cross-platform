@@ -178,6 +178,8 @@ void recordWindowGeometry(GLFWwindow* window) {
 
 void error(int,const char* text) {std::cerr<<"GLFW: "<<text<<'\n';}
 }
+#include "../SceneSamples.h"
+
 void OGLClient::Open()
 {
     glfwSetErrorCallback(error);require(glfwInit()==GLFW_TRUE,"GLFW initialization failed");
@@ -192,6 +194,8 @@ void OGLClient::Open()
     requestedWindowWidth=1280;requestedWindowHeight=720;
     auto* configuration=GetNativeRenderContext().configuration;
     require(configuration,"Native window requires production configuration");
+    const int requestedSamples = orbiter::graphics::SceneSamples(*configuration);
+    glfwWindowHint(GLFW_SAMPLES, requestedSamples == 1 ? 0 : requestedSamples);
     const bool configuredWidth=configuration->GetInt("WindowWidth",requestedWindowWidth);
     const bool configuredHeight=configuration->GetInt("WindowHeight",requestedWindowHeight);
     require(requestedWindowWidth>=320 && requestedWindowWidth<=16384 && requestedWindowHeight>=200 && requestedWindowHeight<=16384,
@@ -214,6 +218,11 @@ void OGLClient::Open()
     require(nativeWindow!=nullptr,"Native OpenGL window creation failed");
     glfwMakeContextCurrent(nativeWindow);glfwSwapInterval(1);
     require(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))!=0,"Native OpenGL function loading failed");
+    GLint samples = 0;
+    glGetIntegerv(GL_SAMPLES, &samples);
+    if (samples > 1) glEnable(GL_MULTISAMPLE);
+    std::clog << "Native OpenGL scene samples: " << std::max(1, samples)
+              << " (requested " << requestedSamples << ")\n";
     if(scaledWindow || engineeringWindowScale==2) {
         // Wayland announces the entered output's scale after the first buffer
         // commit. Settle it before constructing the original fixed-size Pane.

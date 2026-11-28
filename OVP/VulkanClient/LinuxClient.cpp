@@ -7,6 +7,7 @@
 #include "Production/NativeAbi.h"
 #include "Production/FlightEffects.h"
 #include "Config.h"
+#include "../OGLClient/SceneSamples.h"
 #ifdef ORBITER_VULKAN_IMGUI
 #include "Production/NativeCockpitUi.h"
 #include "imgui_impl_sdl3.h"
@@ -104,7 +105,8 @@ public:
             geometry.surfaceCount = surfaceCount;
             geometry.buildingCount = buildingCount;
             return geometry;
-        }, GetNativeRenderContext().configuration->CfgVisualPrm.bShadows);
+        }, GetNativeRenderContext().configuration->CfgVisualPrm.bShadows,
+            orbiter::graphics::SceneSamples(*GetNativeRenderContext().configuration));
         capturePending_ = !GetNativeRenderContext().evidence.empty();
     }
 

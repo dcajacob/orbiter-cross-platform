@@ -128,6 +128,8 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--require-parity", action="store_true", help="Fail on a flight, cadence or lighting regression")
+    parser.add_argument("--require-samples", type=int, choices=(1, 2, 4, 8),
+                        help="Check the requested and negotiated count in every graphics process")
     args = parser.parse_args()
     root = args.root
     spec = importlib.util.spec_from_file_location("cockpit_docking", root / "inputs/check_cockpit_docking.py")
@@ -210,6 +212,18 @@ def main():
                                for key, value in matrix.items()) for matrix in report["flight_matrix"].values())
     report.update(host_sha256=host_hashes.pop(), sdk_header_sha256=sdk_hashes.pop(),
                   scenario_sha256={k:sorted(v) for k,v in scenario_hashes.items()})
+    if args.require_samples is not None:
+        from check_msaa import scene_samples
+        sample_counts = {}
+        for lane in LANES:
+            for run, cases in (("final", FLIGHTS), ("final-sparse", ("atlantis",))):
+                for case in cases:
+                    path = Path(run)/lane/case
+                    effective, requested = scene_samples(root/path)
+                    sample_counts[str(path)] = {"requested": requested, "effective": effective}
+                    if effective != args.require_samples or requested != args.require_samples:
+                        raise ValueError(f"{path} requested {requested} samples and used {effective}")
+        report["scene_samples"] = sample_counts
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     if args.require_parity and not report["passed"]:
         raise SystemExit(1)

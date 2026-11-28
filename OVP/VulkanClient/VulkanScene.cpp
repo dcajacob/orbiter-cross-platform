@@ -172,7 +172,7 @@ Scene::~Scene()
     Close();
 }
 
-void Scene::Open(SDL_Window* window, bool trace)
+void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
 {
     window_ = window;
     trace_ = trace;
@@ -216,6 +216,17 @@ void Scene::Open(SDL_Window* window, bool trace)
     if (depthFormat_ == SDL_GPU_TEXTUREFORMAT_INVALID)
         throw std::runtime_error("Vulkan device has no supported depth and stencil format");
 
+    const auto colorFormat = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    samples_ = SDL_GPU_SAMPLECOUNT_1;
+    for (auto count : {SDL_GPU_SAMPLECOUNT_8, SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_2}) {
+        if ((1 << count) <= requestedSamples && SDL_GPUTextureSupportsSampleCount(device_, colorFormat, count)
+            && SDL_GPUTextureSupportsSampleCount(device_, depthFormat_, count)) {
+            samples_ = count;
+            break;
+        }
+    }
+    SceneLog("Native Vulkan scene samples: " + std::to_string(1 << samples_)
+        + " (requested " + std::to_string(requestedSamples) + ")");
     const auto release = [this](SDL_GPUShader* shader) { SDL_ReleaseGPUShader(device_, shader); };
     const auto shader = [&](const auto& code, SDL_GPUShaderStage stage, unsigned samplers, unsigned uniforms) {
         return std::unique_ptr<SDL_GPUShader, decltype(release)>(
@@ -236,6 +247,7 @@ void Scene::Open(SDL_Window* window, bool trace)
     SDL_GPUColorTargetDescription skyColor{};
     skyColor.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     SDL_GPUGraphicsPipelineCreateInfo sky{};
+    sky.multisample_state.sample_count = samples_;
     sky.vertex_shader = skyVertex.get();
     sky.fragment_shader = skyFragment.get();
     sky.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -306,6 +318,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
     target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
     SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.multisample_state.sample_count = samples_;
     info.vertex_shader = vertex;
     info.fragment_shader = fragment;
     info.vertex_input_state = {&buffer, 1, attributes, 3};
@@ -343,7 +356,6 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
 void Scene::ResizeDepth(unsigned width, unsigned height)
 {
     if (depth_ && width == width_ && height == height_) return;
-    if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = depthFormat_;
@@ -351,8 +363,23 @@ void Scene::ResizeDepth(unsigned width, unsigned height)
     info.width = width;
     info.height = height;
     info.layer_count_or_depth = info.num_levels = 1;
-    depth_ = SDL_CreateGPUTexture(device_, &info);
-    Require(depth_ != nullptr, "Create Vulkan depth image");
+    info.sample_count = samples_;
+    auto* depth = SDL_CreateGPUTexture(device_, &info);
+    Require(depth != nullptr, "Create Vulkan depth image");
+    SDL_GPUTexture* color = nullptr;
+    if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
+        info.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        color = SDL_CreateGPUTexture(device_, &info);
+        if (!color) {
+            SDL_ReleaseGPUTexture(device_, depth);
+            Require(false, "Create multisampled Vulkan color target");
+        }
+    }
+    if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
+    if (sceneColor_) SDL_ReleaseGPUTexture(device_, sceneColor_);
+    depth_ = depth;
+    sceneColor_ = color;
     width_ = width;
     height_ = height;
 }
@@ -979,6 +1006,11 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     color.clear_color = {0.42f, 0.61f, 0.80f, 1.0f};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
+    if (sceneColor_) {
+        color.texture = sceneColor_;
+        color.resolve_texture = frame;
+        color.store_op = SDL_GPU_STOREOP_RESOLVE;
+    }
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = depth_;
     depth.clear_depth = 0;
@@ -1059,6 +1091,9 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
 #ifdef ORBITER_VULKAN_IMGUI
     if (dialogs) {
         ImGui_ImplSDLGPU3_PrepareDrawData(dialogs, commands);
+        color.texture = frame;
+        color.resolve_texture = nullptr;
+        color.store_op = SDL_GPU_STOREOP_STORE;
         color.load_op = SDL_GPU_LOADOP_LOAD;
         pass = SDL_BeginGPURenderPass(commands, &color, 1, nullptr);
         ImGui_ImplSDLGPU3_RenderDrawData(dialogs, commands, pass);
@@ -1209,6 +1244,8 @@ void Scene::Close() noexcept
         pipeline = nullptr;
     }
     if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
+    if (sceneColor_) SDL_ReleaseGPUTexture(device_, sceneColor_);
+    sceneColor_ = nullptr;
     if (cloudSampler_) SDL_ReleaseGPUSampler(device_, cloudSampler_);
     cloudSampler_ = nullptr;
     if (vesselSampler_) SDL_ReleaseGPUSampler(device_, vesselSampler_);

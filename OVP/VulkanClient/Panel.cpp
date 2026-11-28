@@ -41,6 +41,7 @@ void Scene::OpenPanel(SDL_GPUShader* vertex, SDL_GPUShader* fragment)
     blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     blend.color_blend_op = blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.multisample_state.sample_count = samples_;
     info.vertex_shader = vertex;
     info.fragment_shader = fragment;
     info.vertex_input_state = {&buffer, 1, &attribute, 1};

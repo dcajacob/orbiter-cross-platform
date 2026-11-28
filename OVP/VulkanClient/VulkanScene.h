@@ -114,7 +114,7 @@ public:
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
 
-    void Open(SDL_Window*, bool trace);
+    void Open(SDL_Window*, bool trace, int requestedSamples);
     void SetShip(OBJHANDLE, const SceneMesh&);
     void AddBase(unsigned index, const SceneMesh&, bool shadows);
     void RemoveBase(unsigned index) noexcept;
@@ -262,6 +262,8 @@ private:
     SDL_GPUGraphicsPipeline* translucent_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_ = nullptr;
     SDL_GPUTextureFormat depthFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* sceneColor_ = nullptr;
     SDL_GPUTexture* depth_ = nullptr;
     std::map<OBJHANDLE, Ship> ships_;
     std::map<unsigned, Base> bases_;
