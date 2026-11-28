@@ -1239,6 +1239,9 @@ void Scene::Close() noexcept
     effectsBuffer_ = nullptr;
     effectsAlpha_ = effectsAdd_ = nullptr;
     ClearMesh();
+    // Menu surfaces outlive world changes. Keep their GPU handles until the
+    // surface owner releases them or the device shuts down.
+    while (!panelTextures_.empty()) ForgetPanelTexture(panelTextures_.begin()->first);
     if (emptyCloud_) SDL_ReleaseGPUTexture(device_, emptyCloud_);
     emptyCloud_ = nullptr;
     for (auto& pipeline : panelPipeline_) {

@@ -143,7 +143,6 @@ void Scene::ClearPanel() noexcept
 {
     panelVertices_.clear();
     panelBatches_.clear();
-    while (!panelTextures_.empty()) ForgetPanelTexture(panelTextures_.begin()->first);
     if (panelBuffer_) SDL_ReleaseGPUBuffer(device_, panelBuffer_);
     panelBuffer_ = nullptr;
 }

@@ -133,3 +133,14 @@ It checks sample counts, original backbuffers and byte-identical flight traces. 
 ```sh
 python3 "$suite/check_msaa.py" --root "$work" --cache "$cache" --output "$work/msaa-controls"
 ```
+
+## In-flight menu on the stock camera tours
+
+The two optional cases open, hide and reopen the in-flight menu after loading
+the stock Solar system and Earth views scenarios. They check the visible
+menu position after each F4 press and require a normal simulator exit.
+
+```sh
+python3 "$suite/run_flights.py" --root "$work" --cache "$cache" \
+  --output "$work/menu-tours" vulkan solar-menu earth-menu
+```

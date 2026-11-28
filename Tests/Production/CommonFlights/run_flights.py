@@ -1,5 +1,6 @@
 """Run matched stock-vessel inputs through one installed Linux host and SDK."""
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -20,13 +21,22 @@ CASES = {
 }
 
 
+# Optional launcher regressions. Keep the default five-flight matrix stable.
+MENU_TOURS = {"solar-menu": "Solar system.scn", "earth-menu": "Earth views.scn"}
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def fly(args, compositor, name):
-    scenario_name, step, ticks, stride, capture, replay = CASES[name]
+    if name in MENU_TOURS:
+        scenario_name = (args.root / "assets/Scenarios/2024 Edition" / MENU_TOURS[name]).resolve()
+        replay = Path(__file__).resolve().parent / "inputs/menu-tour.csv"
+        step, ticks, stride, capture = ".05", 550, 1, 12
+    else:
+        scenario_name, step, ticks, stride, capture, replay = CASES[name]
     if name == "atlantis":
         stride = args.arm_stride
     lane = args.output / args.renderer
@@ -41,6 +51,8 @@ def fly(args, compositor, name):
     save = run / {"iss": "docked.scn", "iss-reopen": "undocked.scn"}.get(name, "quicksave.scn")
     if name == "vc" and args.renderer == "opengl":
         (run / "instrument-evidence.enabled").touch()
+    if name in MENU_TOURS:
+        (run / "menu-evidence.enabled").touch()
     if name == "moon":
         (run / "playback.enabled").touch()
     config = inputs / "flight.cfg"
@@ -93,6 +105,16 @@ def fly(args, compositor, name):
             except subprocess.TimeoutExpired:
                 status, exit_code = "timed-out", None
         record.update(status=status, exit_code=exit_code, elapsed_s=round(time.monotonic() - start, 2))
+    if name in MENU_TOURS and status == "exited" and exit_code == 0:
+        with (run / "menu-windows.csv").open() as stream:
+            positions = {int(row["frame"]): float(row["y"]) for row in csv.DictReader(stream)
+                         if row["name"] == "##MenuInfoBar"}
+        # F4 opens, hides and reopens the bar after the world has loaded.
+        record["menu_open_hide_reopen"] = all(
+            frame in positions and (positions[frame] >= 0) == shown
+            for frame, shown in ((250, True), (375, False), (490, True)))
+        if not record["menu_open_hide_reopen"]:
+            status = record["status"] = "menu-check-failed"
     (run / "result.json").write_text(json.dumps(record, indent=2) + "\n")
     print(args.renderer, name, status, exit_code, flush=True)
     return status == "exited" and exit_code == 0
@@ -107,9 +129,9 @@ def main():
     parser.add_argument("--arm-stride", type=int, choices=(1, 4), default=1,
                         help="Physics ticks per Atlantis presentation; use 4 for the sparse-render control")
     parser.add_argument("renderer", choices=("opengl", "vulkan", "d3d9"))
-    parser.add_argument("cases", nargs="*", metavar="CASE", help=", ".join(CASES))
+    parser.add_argument("cases", nargs="*", metavar="CASE", help=", ".join([*CASES, *MENU_TOURS]))
     args = parser.parse_args()
-    if set(args.cases) - CASES.keys():
+    if set(args.cases) - CASES.keys() - MENU_TOURS.keys():
         parser.error("Unknown flight case")
     args.output = args.output or args.root / "runs"
     # The fixture uses TMPDIR for its private socket and never touches the desktop.

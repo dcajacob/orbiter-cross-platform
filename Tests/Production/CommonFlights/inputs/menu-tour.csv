@@ -1,0 +1,7 @@
+tick,phase,action,value
+180,before,key,62
+181,before,key,-62
+320,before,key,62
+321,before,key,-62
+420,before,key,62
+421,before,key,-62
