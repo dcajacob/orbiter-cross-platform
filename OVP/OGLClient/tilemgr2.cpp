@@ -726,12 +726,17 @@ TileManager2Base::TileManager2Base (const vPlanet *vplanet, int _maxres, int _gr
 
 // -----------------------------------------------------------------------
 
+void TileManager2Base::SetResolutionScale (int height)
+{
+	resolutionScale = 1400.0 / (double)std::max(1, height);
+}
+
 void TileManager2Base::GlobalInit()
 {
 	resolutionBias = 4.0 + *(double*)g_client->GetConfigParam (CFGPRM_RESOLUTIONBIAS);
 	int w, h;
 	g_client->GetViewportSize (&w, &h);
-	resolutionScale = 1400.0 / (double)h;
+	SetResolutionScale(h);
 	cprm.bSpecular = *(bool*)g_client->GetConfigParam (CFGPRM_SURFACEREFLECT);
 	cprm.bLights = *(bool*)g_client->GetConfigParam (CFGPRM_SURFACELIGHTS);
 	cprm.bCloudShadow = *(bool*)g_client->GetConfigParam (CFGPRM_CLOUDSHADOWS);

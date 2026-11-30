@@ -248,9 +248,9 @@ oapi::UInt32 OGLPad::GetCharSize ()
     if (UsesHudFont()) return (((3*cfont->m_Height+2)/5)<<16) | cfont->m_Height;
 #endif
 	if (cfont) {
-		if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
+		if(nvgFindFont(s_nvg, cfont->m_fontkey.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_fontkey.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 		nvgFontSize(s_nvg, cfont->m_Height);
-		nvgFontFace(s_nvg, cfont->m_facename.c_str());
+		nvgFontFace(s_nvg, cfont->m_fontkey.c_str());
 
 		float ascender, descender, lineh, acw;
 		nvgTextMetrics(s_nvg, &ascender, &descender, &lineh, &acw);
@@ -271,17 +271,19 @@ oapi::UInt32 OGLPad::GetCharSize ()
 
 oapi::UInt32 OGLPad::GetTextWidth (const char *str, int len)
 {
+	if (!str || len < 0) return 0;
 	if (len == 0) {
 		len = strlen(str);
 	}
+	if (len == 0) return 0;
 #ifdef ORBITER_PRODUCTION_SHARED
-    if (UsesHudFont() && str && len >= 0 && AsciiRun(str,len)) return ((3*cfont->m_Height+2)/5)*len;
+    if (UsesHudFont() && AsciiRun(str,len)) return ((3*cfont->m_Height+2)/5)*len;
 #endif
 
 	if (cfont) {
-		if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
+		if(nvgFindFont(s_nvg, cfont->m_fontkey.c_str()) == -1) nvgCreateFont(s_nvg, cfont->m_fontkey.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 		nvgFontSize(s_nvg, cfont->m_Height);
-		nvgFontFace(s_nvg, cfont->m_facename.c_str());
+		nvgFontFace(s_nvg, cfont->m_fontkey.c_str());
 		nvgTextAlign(s_nvg, NVGalign::NVG_ALIGN_TOP|NVGalign::NVG_ALIGN_LEFT);
 		float bounds[4];
 		nvgTextBounds(s_nvg, 0, 0, str, str+len, bounds);
@@ -304,10 +306,12 @@ void OGLPad::GetOrigin (int *x, int *y) const
 
 bool OGLPad::Text (int x, int y, const char *str, int len)
 {
-	InstrumentEvidence::Text(m_tex,width,height,x+m_xOrigin,y+m_yOrigin,cfont->m_Height,textColorNative,str,len);
+	if (!str || len < 0) return false;
+	const int count = len ? len : int(std::strlen(str));
+	if (count == 0) return true;
+	InstrumentEvidence::Text(m_tex,width,height,x+m_xOrigin,y+m_yOrigin,cfont ? cfont->m_Height : 16,textColorNative,str,count);
 #ifdef ORBITER_PRODUCTION_SHARED
-    if (UsesHudFont() && str && len >= 0) {
-        const int count = len ? len : int(std::strlen(str));
+    if (UsesHudFont()) {
         const int atlas = AsciiRun(str,count) ? HudAtlas(s_nvg) : 0;
         if (atlas) {
             const int h = cfont->m_Height, w = (3*h+2)/5;
@@ -340,11 +344,12 @@ bool OGLPad::Text (int x, int y, const char *str, int len)
         }
     }
 #endif
-	if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) {
-		nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
+	if (!cfont) return false;
+	if(nvgFindFont(s_nvg, cfont->m_fontkey.c_str()) == -1) {
+		nvgCreateFont(s_nvg, cfont->m_fontkey.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 	}
     nvgFontSize(s_nvg, cfont->m_Height);
-    nvgFontFace(s_nvg, cfont->m_facename.c_str());
+    nvgFontFace(s_nvg, cfont->m_fontkey.c_str());
     nvgTextAlign(s_nvg, m_TextAlign);
 
     nvgResetTransform(s_nvg);
@@ -354,7 +359,7 @@ bool OGLPad::Text (int x, int y, const char *str, int len)
     if (m_TextBackgroundMode == BkgMode::BK_OPAQUE)
     {
         float bounds[4];
-        nvgTextBounds(s_nvg, 0, 0, str, str+len, bounds);
+        nvgTextBounds(s_nvg, 0, 0, str, str+count, bounds);
         nvgBeginPath(s_nvg);
         nvgRect(s_nvg, bounds[0],bounds[1], bounds[2]-bounds[0], bounds[3]-bounds[1]);
         nvgFillColor(s_nvg, bgColor);
@@ -362,7 +367,7 @@ bool OGLPad::Text (int x, int y, const char *str, int len)
     }
 
     nvgFillColor(s_nvg, textColor);
-    nvgText(s_nvg, 0, 0, str, str+len);
+    nvgText(s_nvg, 0, 0, str, str+count);
 
     nvgResetTransform(s_nvg); // undo rotation
     return true;
@@ -426,7 +431,7 @@ void OGLPad::Line (int x0, int y0, int x1, int y1)
 
 void OGLPad::LineTo (int x, int y)
 {
-	if(cpen->m_Style != 0) {
+	if(cpen && cpen->m_Style != 0) {
 	    nvgBeginPath(s_nvg);
 	    nvgMoveTo(s_nvg, m_curX + m_xOrigin, m_curY + m_yOrigin);
 	    nvgLineTo(s_nvg, x + m_xOrigin, y + m_yOrigin);
@@ -440,7 +445,7 @@ void OGLPad::LineTo (int x, int y)
 void OGLPad::Rectangle (int x0, int y0, int x1, int y1)
 {
     nvgBeginPath(s_nvg);
-    nvgRect(s_nvg, x0 + m_xOrigin, y0 + m_yOrigin, std::abs(x1-x0), std::abs(y1-y0));
+    nvgRect(s_nvg, std::min(x0, x1) + m_xOrigin, std::min(y0, y1) + m_yOrigin, std::abs(x1-x0), std::abs(y1-y0));
 	nvgStrokeFromBrush();
 	nvgStrokeFromPen();
 }
@@ -457,6 +462,7 @@ void OGLPad::Ellipse (int x0, int y0, int x1, int y1)
 
 void OGLPad::Polygon (const oapi::IVECTOR2 *pt, int npt)
 {
+    if (!pt || npt <= 0) return;
     nvgBeginPath(s_nvg);
     nvgMoveTo(s_nvg, pt->x + m_xOrigin, pt->y + m_yOrigin);
 
@@ -473,6 +479,7 @@ void OGLPad::Polygon (const oapi::IVECTOR2 *pt, int npt)
 
 void OGLPad::Polyline (const oapi::IVECTOR2 *pt, int npt)
 {
+    if (!pt || npt <= 0) return;
     nvgBeginPath(s_nvg);
     nvgMoveTo(s_nvg, pt->x + m_xOrigin, pt->y + m_yOrigin);
 
@@ -487,6 +494,7 @@ void OGLPad::Polyline (const oapi::IVECTOR2 *pt, int npt)
 
 void OGLPad::PolyPolygon (const oapi::IVECTOR2 *pt, const int *npt, const int nline)
 {
+	if (!pt || !npt || nline <= 0) return;
 	int offset = 0;
 	for(int i=0;i<nline;i++) {
 		Polygon (&pt[offset], npt[i]);
@@ -496,6 +504,7 @@ void OGLPad::PolyPolygon (const oapi::IVECTOR2 *pt, const int *npt, const int nl
 
 void OGLPad::PolyPolyline (const oapi::IVECTOR2 *pt, const int *npt, const int nline)
 {
+	if (!pt || !npt || nline <= 0) return;
 	int offset = 0;
 	for(int i=0;i<nline;i++) {
 		Polyline (&pt[offset], npt[i]);
@@ -506,7 +515,7 @@ void OGLPad::PolyPolyline (const oapi::IVECTOR2 *pt, const int *npt, const int n
 OGLFont::OGLFont (int height, bool prop, const char *face, FontStyle style, int orientation, bool aa): oapi::Font (height, prop, face, style, orientation)
 {
 	rotationRadians = -3.1415926535898/180.0 * (orientation * 0.1f);
-    m_facename = face;
+    m_facename = face ? face : "";
 #ifdef ORBITER_PRODUCTION_SHARED
     vcAtlasFace = !prop && style == FONT_NORMAL && (m_facename == "Fixed" || m_facename == "Arial");
 #endif
@@ -521,6 +530,7 @@ OGLFont::OGLFont (int height, bool prop, const char *face, FontStyle style, int 
     m_fontfile = prop ? "Fonts/Roboto-Medium.ttf" : "Fonts/Cousine-Regular.ttf";
     if (style & FONT_BOLD) m_fontfile="Fonts/Lekton-Bold.ttf";
     m_fontfile=RendererFilePath(m_fontfile);
+    m_fontkey = m_facename + "|" + m_fontfile + (antialiased ? "|aa" : "|no");
 
 }
 

@@ -13,6 +13,7 @@
 #include "Renderer.h"
 #include "OGLMesh.h"
 #include "VObject.h"
+#include "VPlanet.h"
 #include "VStar.h"
 #include "VVessel.h"
 #include "TileMgr.h"
@@ -47,6 +48,13 @@
 #include <stdexcept>
 namespace {
 void require(bool valid,const char* text) {if(!valid) throw std::runtime_error(text);}
+bool CockpitGuiCapturesMouseSafe() {
+#if ORBITER_BUILD_NATIVE_COCKPIT
+    return CockpitGuiCapturesMouse();
+#else
+    return false;
+#endif
+}
 double scroll=0,lastX=0,lastY=0;bool dragging=false;
 std::vector<RenderMouseEvent> mouseEvents;
 const std::map<int,unsigned> keyCodes={
@@ -231,8 +239,11 @@ void OGLClient::Open()
         for(;;) {
             glfwGetFramebufferSize(nativeWindow,&width,&height);
             if(width==requestedWindowWidth && height==requestedWindowHeight)break;
-            require(std::chrono::steady_clock::now()<deadline,engineeringWindowScale==2?
-                "Engineering window did not enter a 2x output":"Configured native framebuffer dimensions are unavailable");
+            if(std::chrono::steady_clock::now()>=deadline) {
+                if(engineeringWindowScale!=2 && width>0 && height>0)break;
+                require(false,engineeringWindowScale==2?
+                    "Engineering window did not enter a 2x output":"Configured native framebuffer dimensions are unavailable");
+            }
             if(scaledWindow && engineeringWindowScale!=2 && primingPresents) {
                 // Fractional-scale feedback can differ from the output's
                 // integer scale. Use the entered surface's actual content scale.
@@ -260,6 +271,7 @@ void OGLClient::Open()
         auto found=keyCodes.find(key);if(found!=keyCodes.end())keyEvents.push_back({found->second,action==GLFW_PRESS});
     });
     glfwSetMouseButtonCallback(nativeWindow,[](GLFWwindow*,int button,int action,int) {
+        if(action==GLFW_PRESS && CockpitGuiCapturesMouseSafe())return;
         if(button!=GLFW_MOUSE_BUTTON_LEFT && button!=GLFW_MOUSE_BUTTON_RIGHT)return;
         const auto point=g_client->CursorPosition();
         const auto event=button==GLFW_MOUSE_BUTTON_LEFT?
@@ -268,6 +280,7 @@ void OGLClient::Open()
         mouseEvents.push_back({event,point.x,point.y,0});
     });
     glfwSetScrollCallback(nativeWindow,[](GLFWwindow*,double,double y) {
+        if(CockpitGuiCapturesMouseSafe())return;
         scroll+=y;const auto point=g_client->CursorPosition();mouseEvents.push_back({RenderMouseAction::Wheel,point.x,point.y,y});
     });
     int width,height;glfwGetFramebufferSize(nativeWindow,&width,&height);m_width=width;m_height=height;
@@ -365,8 +378,9 @@ RenderInput OGLClient::Poll()
         cockpitJoystick.Suspend();
 #endif
     }
+    const bool captureMouse = CockpitGuiCapturesMouseSafe();
     double x,y;glfwGetCursorPos(nativeWindow,&x,&y);
-    bool down=glfwGetMouseButton(nativeWindow,GLFW_MOUSE_BUTTON_RIGHT)==GLFW_PRESS;
+    bool down = !captureMouse && glfwGetMouseButton(nativeWindow,GLFW_MOUSE_BUTTON_RIGHT)==GLFW_PRESS;
     if(down && dragging) {input.yaw=(x-lastX)*-0.005;input.pitch=(y-lastY)*-0.005;}
     dragging=down;lastX=x;lastY=y;input.zoom=scroll;scroll=0;
     return input;
@@ -382,6 +396,7 @@ std::vector<NativeJoystickDevice> OGLClient::Joysticks() const {
 }
 void OGLClient::Status(const std::string& text) {glfwSetWindowTitle(nativeWindow,text.c_str());}
 void OGLClient::Resize(int width,int height) {clbkSetViewportSize(width,height);}
+void OGLClient::UpdatePhysicsVisuals() {if(mScene)mScene->UpdateVesselAnimations();}
 void OGLClient::clbkMakeContextCurrent(bool current) {glfwMakeContextCurrent(current?nativeWindow:nullptr);}
 bool OGLClient::clbkDisplayFrame()
 {
@@ -405,9 +420,11 @@ void OGLClient::clbkDestroyRenderWindow(bool)
         return;
     }
     SetCameraRotation(false);
-    glfwMakeContextCurrent(nativeWindow);mScene.reset();mMeshManager.reset();
+    glfwMakeContextCurrent(nativeWindow);
+    ShutdownGui();
+    mScene.reset();mMeshManager.reset();
     if(mResources) {
-        OGLPad::GlobalExit();vVessel::GlobalExit();OGLParticleStream::GlobalExit();vStar::GlobalExit();HazeManager::GlobalExit();
+        OGLPad::GlobalExit();vVessel::GlobalExit();OGLParticleStream::GlobalExit();vStar::GlobalExit();vPlanet::GlobalExit();HazeManager::GlobalExit();
         TileManager2Base::GlobalExit();TileManager::GlobalExit();vObject::GlobalExit();mResources=false;
     }
     ReleaseOverlayBuffers();mTextureManager.reset();Renderer::GlobalExit();
@@ -468,16 +485,16 @@ int OGLClient::DesktopHeight() const {
 }
 
 oapi::SdkPoint OGLClient::CursorPosition() const {
-    require(nativeWindow!=nullptr,"Native cockpit cursor requires an open render window");
+    if(!nativeWindow)return {0,0};
     double x,y;glfwGetCursorPos(nativeWindow,&x,&y);
     int width,height,fbWidth,fbHeight;glfwGetWindowSize(nativeWindow,&width,&height);glfwGetFramebufferSize(nativeWindow,&fbWidth,&fbHeight);
-    require(width>0 && height>0,"Native cockpit cursor requires positive window dimensions");
+    if(width<=0 || height<=0 || fbWidth<=0 || fbHeight<=0)return {0,0};
     return {std::int32_t(x*fbWidth/width),std::int32_t(y*fbHeight/height)};
 }
 void OGLClient::SetCursorPosition(oapi::SdkPoint point) {
-    require(nativeWindow!=nullptr,"Native camera cursor requires an open render window");
+    if(!nativeWindow)return;
     int width,height,fbWidth,fbHeight;glfwGetWindowSize(nativeWindow,&width,&height);glfwGetFramebufferSize(nativeWindow,&fbWidth,&fbHeight);
-    require(width>0 && height>0 && fbWidth>0 && fbHeight>0,"Native camera cursor requires a positive viewport");
+    if(width<=0 || height<=0 || fbWidth<=0 || fbHeight<=0)return;
     glfwSetCursorPos(nativeWindow,double(point.x)*width/fbWidth,double(point.y)*height/fbHeight);
 }
 void OGLClient::SetCameraRotation(bool enabled) {

@@ -22,6 +22,7 @@
 #include "Scene.h"
 #include "Renderer.h"
 #include "Evidence.h"
+#include <cmath>
 #include <cstring>
 
 // =======================================================================
@@ -569,6 +570,14 @@ void SurfTile::Render ()
 	}
 
     glBindTexture(GL_TEXTURE_2D,  tex->m_TexId);
+	if (mgr->Cprm().bSpecular) {
+		tileShader->SetInt("u_HasWaterMask", ltex != nullptr);
+		if (ltex) {
+			glActiveTexture(GL_TEXTURE1);
+			glBindTexture(GL_TEXTURE_2D, ltex->m_TexId);
+			glActiveTexture(GL_TEXTURE0);
+		}
+	}
 	Renderer::CheckError("SurfTile::Render glBindTexture");
 	mesh->VAO->Bind();
 	Renderer::PushLights();
@@ -1010,6 +1019,36 @@ void TileManager2<SurfTile>::Render (MATRIX4 &dwmat, const vPlanet::RenderPrm &r
 	// set generic parameters
 	SetRenderPrm (dwmat, 0, rprm);
 
+	GLint previousMask = 0, previousTextureUnit = GL_TEXTURE0;
+	if (cprm.bSpecular) {
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &previousTextureUnit);
+		glActiveTexture(GL_TEXTURE1);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousMask);
+		glActiveTexture(GL_TEXTURE0);
+		Renderer::Bind(SurfTile::tileShader);
+		SurfTile::tileShader->SetInt("u_WaterMask", 1);
+		SurfTile::tileShader->SetVec3("u_WaterCentre", glm::vec3(prm.cpos.x, prm.cpos.y, prm.cpos.z));
+		const bool ripples = *static_cast<const bool *>(g_client->GetConfigParam(CFGPRM_SURFACERIPPLE)) &&
+			*static_cast<const bool *>(oapiGetObjectParam(Cbody(), OBJPRM_PLANET_SURFACERIPPLE));
+		SurfTile::tileShader->SetInt("u_WaterRipples", ripples);
+		if (ripples) {
+			// Evaluate each camera phase in double precision so waves stay
+			// fixed to the rotating planet across terrain tile and LOD edges.
+			const VECTOR3 bearings[] = {_V(0.32,0.24,0.92), _V(0.48,-0.12,0.87),
+			                            _V(0.10,0.35,0.93), _V(-0.34,0.25,0.90)};
+			const double wavelengths[] = {18.0, 46.0, 131.0, 310.0};
+			const double time = oapiGetSimTime();
+			const double gravity = GGRAV * oapiGetMass(Cbody()) / (obj_size * obj_size);
+			for (int i = 0; i < 4; ++i) {
+				const double k = PI2 / wavelengths[i];
+				const VECTOR3 wave = mul(prm.grot, unit(bearings[i])) * k;
+				const double phase = std::remainder(-dotp(wave, prm.cpos) - std::sqrt(gravity * k) * time, PI2);
+				SurfTile::tileShader->SetVec4("u_WaterWaves[" + std::to_string(i) + "]",
+					glm::vec4(wave.x, wave.y, wave.z, phase));
+			}
+		}
+	}
+
 	int i;
 	OGLCamera *camera = g_client->GetScene()->GetCamera();
 
@@ -1067,6 +1106,14 @@ void TileManager2<SurfTile>::Render (MATRIX4 &dwmat, const vPlanet::RenderPrm &r
 
 	for (i = 0; i < 2; i++)
 		RenderNode (tiletree+i);
+
+	if (cprm.bSpecular) {
+		// Legacy terrain and cloud tiles share this shader.
+		SurfTile::tileShader->SetInt("u_HasWaterMask", 0);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, previousMask);
+		glActiveTexture(previousTextureUnit);
+	}
 
 	//for (i = 0; i < 2; i++)
 	//	Dev()->SetTextureStageState (i, D3DTSS_ADDRESS, D3DTADDRESS_WRAP);

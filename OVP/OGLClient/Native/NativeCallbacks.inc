@@ -8,6 +8,7 @@ void NewVessel(OBJHANDLE vessel) override {clbkNewVessel(vessel);}
 void DeleteVessel(OBJHANDLE vessel) override {clbkDeleteVessel(vessel);}
 void Render() override {clbkClearFrame();clbkRenderScene();}
 bool Present() override {return clbkDisplayFrame();}
+void UpdatePhysicsVisuals() override;
 void CloseSession() override {SetCameraRotation(false);clbkCloseSession(false);}
 void Close() override {clbkDestroyRenderWindow(false);}
 SURFHANDLE LoadTextureResource(const char* name,oapi::UInt32 flags) override {return LoadTexture(name,int(flags));}

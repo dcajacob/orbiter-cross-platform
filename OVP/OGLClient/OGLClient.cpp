@@ -37,6 +37,19 @@ struct SurfaceTextureUnit {
     SurfaceTextureUnit(){glGetIntegerv(GL_ACTIVE_TEXTURE,&previous);glActiveTexture(GL_TEXTURE0);}
     ~SurfaceTextureUnit(){glActiveTexture(previous);}
 };
+
+bool ApplyColorKey(Shader *shader, const OGLTexture *keyTex, int flag) {
+    const bool hasck = (flag & BLT_SRCCOLORKEY) != 0 && keyTex && keyTex->m_colorkey != SURF_NO_CK;
+    if (hasck) {
+        const uint32_t ck = keyTex->m_colorkey;
+        const glm::vec4 ckv((ck & 0xff) / 255.0f, ((ck >> 8) & 0xff) / 255.0f, ((ck >> 16) & 0xff) / 255.0f, 1.0f);
+        shader->SetVec4("color_key", ckv);
+        shader->SetFloat("color_keyed", 1.0f);
+    } else {
+        shader->SetFloat("color_keyed", 0.0f);
+    }
+    return hasck;
+}
 }
 
 void OGLClient::ReleaseOverlayBuffers()
@@ -417,7 +430,8 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 void OGLClient::clbkSetViewportSize(int w, int h) {
 	m_width = w;
 	m_height = h;
-	if(mScene) mScene->GetCamera()->SetSize(w, h);
+	if(mScene) mScene->SetViewportSize(w, h);
+	TileManager2Base::SetResolutionScale(h);
 	Renderer::SetViewPort(w, h);
 }
 
@@ -575,15 +589,17 @@ SURFHANDLE OGLClient::LoadSurface (const char *fname, int flags)
 bool OGLClient::clbkSaveSurfaceToImage (SURFHANDLE surf, const char *fname,
 		ImageFileFormat fmt, float quality)
 {
-	int width, height, data_size;
-	GLubyte* pixels;
+	if (!fname || !fname[0]) return false;
+	(void)quality;
+	int width = 0, height = 0;
+	GLubyte* pixels = nullptr;
 
 	if(surf) {
 		OGLTexture *tx = (OGLTexture *)surf;
 		width = tx->m_Width;
 		height = tx->m_Height;
-		data_size = tx->m_Width * tx->m_Height * 4;
-		pixels = new GLubyte[data_size];
+		if (width <= 0 || height <= 0) return false;
+		pixels = new GLubyte[size_t(width) * size_t(height) * 4];
 
 		GLuint fbo;
 		glGenFramebuffers(1, &fbo);
@@ -592,18 +608,20 @@ bool OGLClient::clbkSaveSurfaceToImage (SURFHANDLE surf, const char *fname,
 		glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glDeleteFramebuffers(1, &fbo);
+		Renderer::Sync();
 	} else {
 		width = m_width;
 		height = m_height;
-		data_size = width * height * 4;
-		pixels = new GLubyte[data_size];
+		if (width <= 0 || height <= 0) return false;
+		pixels = new GLubyte[size_t(width) * size_t(height) * 4];
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+		Renderer::Sync();
 	}
 
 	int status = 0;
 	std::string filename = fname;
-	stbi_flip_vertically_on_write(1);
+	stbi_flip_vertically_on_write(surf ? 0 : 1);
 	switch(fmt) {
 		case IMAGE_BMP:
 			filename+=".bmp";
@@ -629,7 +647,7 @@ bool OGLClient::clbkSaveSurfaceToImage (SURFHANDLE surf, const char *fname,
 
 	delete []pixels;
 
-    return false;
+    return status != 0;
 }
 
 /**
@@ -1470,19 +1488,7 @@ bool OGLClient::ScaleBlt (SURFHANDLE tgt, int tgtx, int tgty, int tgtw, int tgth
 	mOverlayShader->SetMat4("projection", ortho_proj);
     mOverlayShader->SetFloat("opacity",1.f);
 
-	bool hasck = key_tex->m_colorkey != SURF_NO_CK && key_tex->m_colorkey != 0;
-	if(hasck) {
-		uint32_t ck = key_tex->m_colorkey;
-		glm::vec4 ckv;
-		ckv.r = ((ck>>16)&0xff)/255.0;
-		ckv.g = ((ck>>8)&0xff)/255.0;
-		ckv.b = ((ck>>0)&0xff)/255.0;
-		ckv.a = ((ck>>24)&0xff)/255.0;
-		mOverlayShader->SetVec4("color_key", ckv);
-		mOverlayShader->SetFloat("color_keyed", 1.0);
-	} else {
-		mOverlayShader->SetFloat("color_keyed", 0.0);
-	}
+	const bool hasck = ApplyColorKey(mOverlayShader, key_tex, flag);
 
 	glBindTexture(GL_TEXTURE_2D, ((OGLTexture *)src)->m_TexId);
 	Renderer::CheckError("glBindTexture");
@@ -1656,19 +1662,7 @@ bool OGLClient::Blt (SURFHANDLE tgt, int tgtx, int tgty, SURFHANDLE src, int src
     mOverlayShader->SetFloat("opacity",1.f);
 
 		OGLTexture *key_tex = (OGLTexture *)src;
-		bool hasck = key_tex->m_colorkey != SURF_NO_CK && key_tex->m_colorkey != 0;
-		if(hasck) {
-			uint32_t ck = key_tex->m_colorkey;
-			glm::vec4 ckv;
-			ckv.r = ((ck>>16)&0xff)/255.0;
-			ckv.g = ((ck>>8)&0xff)/255.0;
-			ckv.b = ((ck>>0)&0xff)/255.0;
-			ckv.a = ((ck>>24)&0xff)/255.0;
-			mOverlayShader->SetVec4("color_key", ckv);
-			mOverlayShader->SetFloat("color_keyed", 1.0);
-		} else {
-			mOverlayShader->SetFloat("color_keyed", 0.0);
-		}
+		const bool hasck = ApplyColorKey(mOverlayShader, key_tex, flag);
 
 		glBindTexture(GL_TEXTURE_2D, ((OGLTexture *)src)->m_TexId);
 		Renderer::CheckError("glBindTexture");
@@ -1753,19 +1747,7 @@ bool OGLClient::Blt (SURFHANDLE tgt, int tgtx, int tgty, SURFHANDLE src, int src
     mOverlayShader->SetFloat("opacity",1.f);
 
 		OGLTexture *key_tex = (OGLTexture *)src;
-		bool hasck = key_tex->m_colorkey != SURF_NO_CK && key_tex->m_colorkey != 0;
-		if(hasck) {
-			uint32_t ck = key_tex->m_colorkey;
-			glm::vec4 ckv;
-			ckv.r = ((ck>>16)&0xff)/255.0;
-			ckv.g = ((ck>>8)&0xff)/255.0;
-			ckv.b = ((ck>>0)&0xff)/255.0;
-			ckv.a = ((ck>>24)&0xff)/255.0;
-			mOverlayShader->SetVec4("color_key", ckv);
-			mOverlayShader->SetFloat("color_keyed", 1.0);
-		} else {
-			mOverlayShader->SetFloat("color_keyed", 0.0);
-		}
+		const bool hasck = ApplyColorKey(mOverlayShader, key_tex, flag);
 
 		GLint whichID;
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &whichID);

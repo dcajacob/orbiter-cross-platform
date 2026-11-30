@@ -17,17 +17,28 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
         specular=vec3(0);
         return;
     }
+    float attenuation = 1.0;
     vec3 lightDir;
     if(light.dltType == LIGHT_DIRECTIONAL) {
         lightDir = normalize(-light.dvDirection);
     } else {
-        lightDir = normalize(light.dvPosition - fragPos);
+        vec3 toLight = light.dvPosition - fragPos;
+        float distance = length(toLight);
+        if (light.dvRange > 0.0 && distance > light.dvRange) {
+            diffuse = vec3(0);
+            specular = vec3(0);
+            return;
+        }
+        lightDir = distance > 1e-6 ? toLight / distance : vec3(0.0, 1.0, 0.0);
+        attenuation = 1.0 / max(1e-5, light.dvAttenuation0 + light.dvAttenuation1 * distance +
+                    light.dvAttenuation2 * (distance * distance));
     }
 
     float spotfactor = 1.0;
     if(light.dltType == LIGHT_SPOT) {
         spotfactor = (dot(lightDir, normalize(-light.dvDirection)) - light.dvPhi) * light.dvTheta;
         spotfactor = clamp(spotfactor, 0.0, 1.0);
+        if (light.dvFalloff > 0.0) spotfactor = pow(spotfactor, light.dvFalloff);
     }
 
     // diffuse shading
@@ -39,21 +50,12 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
         spec = pow(clamp(dot(viewDir, reflectDir), 0.0, 1.0), spec_power);
     }
 
-    float attenuation = 1.0;
-    if(light.dltType != LIGHT_DIRECTIONAL) {
-        // attenuation
-        float distance    = length(light.dvPosition - fragPos);
-        attenuation = 1.0 / (light.dvAttenuation0 + light.dvAttenuation1 * distance +
-                    light.dvAttenuation2 * (distance * distance));
-    }
-
     diff*=attenuation*spotfactor;
     spec*=attenuation*spotfactor;
 
     // combine results
     diffuse  = light.dcvDiffuse.rgb * diff;
-    specular = light.dcvDiffuse.rgb * spec;
-    //specular = light.dcvSpecular.rgb * spec;
+    specular = light.dcvSpecular.rgb * spec;
 } 
 
 vec3 lumaBasedReinhardToneMapping(vec3 color)

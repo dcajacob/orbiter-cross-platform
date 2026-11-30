@@ -28,6 +28,14 @@
 #include "HazeMgr.h"
 #include "RingMgr.h"
 #include "Renderer.h"
+#include "VertexBuffer.h"
+#include "Shader.h"
+#include <algorithm>
+
+namespace {
+std::unique_ptr<VertexArray> dotVBA;
+std::unique_ptr<VertexBuffer> dotVBO;
+}
 #include <cstring>
 
 using namespace oapi;
@@ -462,9 +470,47 @@ void vPlanet::RenderLabels(oapi::Sketchpad *skp, oapi::Font **labelfont, int *fo
 
 // ==============================================================
 
+void vPlanet::GlobalExit ()
+{
+	dotVBA.reset();
+	dotVBO.reset();
+}
+
 void vPlanet::RenderDot ()
 {
-	// to do
+	if (cdist <= 0.0) return;
+	const OGLCamera *c = scn ? scn->GetCamera() : nullptr;
+	if (!c) return;
+	Shader *starShader = Renderer::GetShader("Stars");
+	if (!starShader) return;
+
+	float vtx[4] = {float(cpos.x / cdist), float(cpos.y / cdist), float(cpos.z / cdist), 1.0f};
+	if (!dotVBA) {
+		dotVBA = std::make_unique<VertexArray>();
+		dotVBA->Bind();
+		dotVBO = std::make_unique<VertexBuffer>(vtx, sizeof(vtx));
+		dotVBO->Bind();
+		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+		glEnableVertexAttribArray(0);
+		dotVBA->UnBind();
+	} else {
+		dotVBO->Bind();
+		dotVBO->Update(vtx, sizeof(vtx));
+	}
+
+	const glm::mat4 vp = (*c->GetProjectionMatrix()) * glm::mat4(glm::mat3(*c->GetViewMatrix()));
+	Renderer::PushBool(Renderer::DEPTH_TEST, false);
+	Renderer::PushDepthMask(false);
+	Renderer::Bind(starShader);
+	starShader->SetMat4("u_ViewProjection", vp);
+	dotVBA->Bind();
+	glPointSize(2.5f);
+	glDrawArrays(GL_POINTS, 0, 1);
+	glPointSize(1.0f);
+	dotVBA->UnBind();
+	Renderer::Unbind(starShader);
+	Renderer::PopDepthMask();
+	Renderer::PopBool();
 }
 
 // ==============================================================
@@ -613,6 +659,7 @@ void vPlanet::RenderBaseShadows (float depth)
 	// set device parameters
 	Renderer::PushBool(Renderer::BLEND, true);
 	Renderer::PushBool(Renderer::DEPTH_TEST, true);
+	Renderer::PushBool(Renderer::STENCIL_TEST, true);
 	glStencilMask(1);
 	glStencilFunc(GL_NOTEQUAL, 1, 1);
 	glStencilOp(GL_KEEP, GL_REPLACE, GL_REPLACE);
@@ -627,7 +674,7 @@ void vPlanet::RenderBaseShadows (float depth)
 			vbase[i]->RenderGroundShadow (depth);
 
 	// reset device parameters
-	Renderer::PopBool(2);
+	Renderer::PopBool(3);
 /*
 	dev->SetTextureStageState (0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
 	dev->SetTextureStageState (0, D3DTSS_COLOROP, D3DTOP_MODULATE);

@@ -1,6 +1,7 @@
 #version 330 core
 #include Common.inc
 #include LogDepth.inc
+#include OceanGlint.inc
 
 layout(location = 0) out vec4 color;
 
@@ -31,6 +32,16 @@ void main()
         }
 
         cTex.rgb*=l;//clamp(l, 0.0, 1.0);
+        if (u_HasWaterMask && lights[0].enabled == 1) {
+            // Stock surface masks store land in alpha. Take derivatives
+            // before branching on the texture so shoreline quads filter correctly.
+            vec3 dx = dFdx(FragPos);
+            vec3 dy = dFdy(FragPos);
+            float water = 1.0 - texture(u_WaterMask, TexCoord).a;
+            if (water > 0.0)
+                cTex.rgb += water * lights[0].dcvDiffuse.rgb *
+                            oceanGlint(FragPos, viewDir, normalize(-lights[0].dvDirection), dx, dy);
+        }
     }
 	cTex.rgb += u_bgcol;
 

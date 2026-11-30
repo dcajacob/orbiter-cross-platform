@@ -39,6 +39,7 @@ struct VERTEX_XYZ_TEX {
 };
 
 class vVessel: public vObject {
+	friend class Scene;
 public:
 	/**
 	 * \brief Creates a new vessel visual for a scene

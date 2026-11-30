@@ -101,3 +101,8 @@ if(cockpit_define)
         "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
         "${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp")
 endif()
+
+file(GLOB ogl_shaders CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../shaders/*")
+add_custom_command(TARGET orbiter_ogl_native POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ORBITER_ENGINE_BUILD}/Modules/OGLClient"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ogl_shaders} "${ORBITER_ENGINE_BUILD}/Modules/OGLClient")

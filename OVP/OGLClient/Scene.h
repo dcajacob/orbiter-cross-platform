@@ -54,6 +54,8 @@ public:
 
 	inline const int ViewW() const { return viewW; }
 	inline const int ViewH() const { return viewH; }
+	void SetViewportSize (int w, int h);
+	void UpdateVesselAnimations ();
 	// return viewport dimensions
 
 	void CheckVisual (OBJHANDLE hObj);

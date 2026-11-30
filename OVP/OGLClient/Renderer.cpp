@@ -52,10 +52,15 @@ bool current_depthmask;
 std::vector<bool> lastDepthmasks;
 GLint current_shader;
 
+static Shader *current_shader_obj = nullptr;
+
 void Bind(Shader *shader) {
     if(current_shader != shader->ShaderID) {
         current_shader = shader->ShaderID;
+        current_shader_obj = shader;
         glUseProgram(current_shader);
+    } else {
+        current_shader_obj = shader;
     }
 }
 
@@ -138,11 +143,14 @@ void GlobalInit(int w, int h) {
     current_viewport[2] = w;
     current_viewport[3] = h;
     current_shader = 0;
+    current_shader_obj = nullptr;
     Sync();
     glViewport(0,0,w,h);
 }
 
 void GlobalExit() {
+    current_shader = 0;
+    current_shader_obj = nullptr;
     g_shaderCache.clear();
 }
 
@@ -314,63 +322,78 @@ void EnableLighting(bool en) {
     g_lighting = en;
 }
 
-static GLuint GetLightUniform(int idx, const char *member) {
-    char buf[256];
-    sprintf(buf, "lights[%d].%s", idx, member);
-    return glGetUniformLocation(current_shader, buf);
+namespace {
+struct LightUniformNames {
+    std::string lighting = "u_lighting";
+    std::string enabled[MAX_LIGHTS];
+    std::string dltType[MAX_LIGHTS];
+    std::string dcvDiffuse[MAX_LIGHTS];
+    std::string dcvSpecular[MAX_LIGHTS];
+    std::string dcvAmbient[MAX_LIGHTS];
+    std::string dvPosition[MAX_LIGHTS];
+    std::string dvDirection[MAX_LIGHTS];
+    std::string dvAttenuation0[MAX_LIGHTS];
+    std::string dvAttenuation1[MAX_LIGHTS];
+    std::string dvAttenuation2[MAX_LIGHTS];
+    std::string dvRange[MAX_LIGHTS];
+    std::string dvFalloff[MAX_LIGHTS];
+    std::string dvTheta[MAX_LIGHTS];
+    std::string dvPhi[MAX_LIGHTS];
+
+    LightUniformNames() {
+        for (int i = 0; i < MAX_LIGHTS; ++i) {
+            const std::string p = "lights[" + std::to_string(i) + "].";
+            enabled[i]        = p + "enabled";
+            dltType[i]        = p + "dltType";
+            dcvDiffuse[i]     = p + "dcvDiffuse";
+            dcvSpecular[i]    = p + "dcvSpecular";
+            dcvAmbient[i]     = p + "dcvAmbient";
+            dvPosition[i]     = p + "dvPosition";
+            dvDirection[i]    = p + "dvDirection";
+            dvAttenuation0[i] = p + "dvAttenuation0";
+            dvAttenuation1[i] = p + "dvAttenuation1";
+            dvAttenuation2[i] = p + "dvAttenuation2";
+            dvRange[i]        = p + "dvRange";
+            dvFalloff[i]      = p + "dvFalloff";
+            dvTheta[i]        = p + "dvTheta";
+            dvPhi[i]          = p + "dvPhi";
+        }
+    }
+};
+
+GLint GetCachedUniform(const std::string &name) {
+    if (current_shader_obj) return current_shader_obj->GetUniformLocation(name);
+    return glGetUniformLocation(current_shader, name.c_str());
+}
 }
 
 void PushLights() {
-    GLint location = glGetUniformLocation(current_shader, "u_lighting");;
+    static const LightUniformNames names;
+    GLint location = GetCachedUniform(names.lighting);
     if(g_lighting) {
-        glUniform1i(location, 1);
-        char buf[256];
-        //printf("PushLights:");
+        if (location >= 0) glUniform1i(location, 1);
         for(int i=0;i<MAX_LIGHTS;i++) {
-            /*
-            if(g_lights[i].light.enabled) {
-                printf(" %d (%f %f %f)", i, g_lights[i].light.dvAttenuation0,g_lights[i].light.dvAttenuation1,g_lights[i].light.dvAttenuation2);
+            if ((location = GetCachedUniform(names.enabled[i])) >= 0) glUniform1iv(location, 1, &g_lights[i].light.enabled);
+            if ((location = GetCachedUniform(names.dltType[i])) >= 0) glUniform1iv(location, 1, (int *)&g_lights[i].light.dltType);
 
-                if(g_lights[i].light.dltType == OGLLight::LTYPE::Spot) {
-                    printf(" (%f %f)", g_lights[i].light.dvTheta, g_lights[i].light.dvPhi);
-                }
-            }*/
-            location = GetLightUniform(i, "enabled");
-            glUniform1iv(location, 1, &g_lights[i].light.enabled);
-            location = GetLightUniform(i, "dltType");
-            glUniform1iv(location, 1, (int *)&g_lights[i].light.dltType);
+            if ((location = GetCachedUniform(names.dcvDiffuse[i])) >= 0) glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvDiffuse));
+            if ((location = GetCachedUniform(names.dcvSpecular[i])) >= 0) glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvSpecular));
+            if ((location = GetCachedUniform(names.dcvAmbient[i])) >= 0) glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvAmbient));
 
-            location = GetLightUniform(i, "dcvDiffuse");
-            glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvDiffuse));
-            location = GetLightUniform(i, "dcvSpecular");
-            glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvSpecular));
-            location = GetLightUniform(i, "dcvAmbient");
-            glUniform4fv(location, 1, glm::value_ptr(g_lights[i].light.dcvAmbient));
+            if ((location = GetCachedUniform(names.dvPosition[i])) >= 0) glUniform3fv(location, 1, glm::value_ptr(g_lights[i].light.dvPosition));
+            if ((location = GetCachedUniform(names.dvDirection[i])) >= 0) glUniform3fv(location, 1, glm::value_ptr(g_lights[i].light.dvDirection));
 
-            location = GetLightUniform(i, "dvPosition");
-            glUniform3fv(location, 1, glm::value_ptr(g_lights[i].light.dvPosition));
-            location = GetLightUniform(i, "dvDirection");
-            glUniform3fv(location, 1, glm::value_ptr(g_lights[i].light.dvDirection));
+            if ((location = GetCachedUniform(names.dvAttenuation0[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation0);
+            if ((location = GetCachedUniform(names.dvAttenuation1[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation1);
+            if ((location = GetCachedUniform(names.dvAttenuation2[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation2);
 
-            location = GetLightUniform(i, "dvAttenuation0");
-            glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation0);
-            location = GetLightUniform(i, "dvAttenuation1");
-            glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation1);
-            location = GetLightUniform(i, "dvAttenuation2");
-            glUniform1fv(location, 1, &g_lights[i].light.dvAttenuation2);
-
-            location = GetLightUniform(i, "dvRange");
-            glUniform1fv(location, 1, &g_lights[i].light.dvRange);
-            location = GetLightUniform(i, "dvFalloff");
-            glUniform1fv(location, 1, &g_lights[i].light.dvFalloff);
-            location = GetLightUniform(i, "dvTheta");
-            glUniform1fv(location, 1, &g_lights[i].light.dvTheta);
-            location = GetLightUniform(i, "dvPhi");
-            glUniform1fv(location, 1, &g_lights[i].light.dvPhi);
+            if ((location = GetCachedUniform(names.dvRange[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvRange);
+            if ((location = GetCachedUniform(names.dvFalloff[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvFalloff);
+            if ((location = GetCachedUniform(names.dvTheta[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvTheta);
+            if ((location = GetCachedUniform(names.dvPhi[i])) >= 0) glUniform1fv(location, 1, &g_lights[i].light.dvPhi);
         }
-        //printf("\n");
     } else {
-        glUniform1i(location, 0);
+        if (location >= 0) glUniform1i(location, 0);
     }
 }
 

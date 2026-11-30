@@ -41,11 +41,11 @@ OGLMesh::OGLMesh ()
 	bTemplate = false;
 	bModulateMatAlpha = false;
 	nGrp = 0;
+	Grp = nullptr;
 	nTex = 1;
-	Tex = new OGLTexture *[nTex];
-	Tex[0] = 0;
+	Tex = new OGLTexture *[nTex]();
 	nMtrl = 0;
-	Mtrl = new OGLMaterial[nMtrl];
+	Mtrl = nullptr;
 }
 
 OGLMesh::OGLMesh (int nt, int nm)
@@ -53,11 +53,11 @@ OGLMesh::OGLMesh (int nt, int nm)
 	bTemplate = false;
 	bModulateMatAlpha = false;
 	nGrp = 0;
+	Grp = nullptr;
 	nTex = nt;
-	Tex = new OGLTexture *[nTex];
-	Tex[0] = 0;
+	Tex = nTex ? new OGLTexture *[nTex]() : nullptr;
 	nMtrl = nm;
-	Mtrl = new OGLMaterial[nMtrl];
+	Mtrl = nMtrl ? new OGLMaterial[nMtrl]() : nullptr;
 }
 
 OGLMesh::OGLMesh (GROUPREC *grp, bool deepcopy)
@@ -65,10 +65,11 @@ OGLMesh::OGLMesh (GROUPREC *grp, bool deepcopy)
 	bTemplate = false;
 	bModulateMatAlpha = false;
 	nGrp = 0;
+	Grp = nullptr;
 	nTex = 1;
-	Tex = new OGLTexture *[nTex];
-	Tex[0] = 0;
+	Tex = new OGLTexture *[nTex]();
 	nMtrl = 0;
+	Mtrl = nullptr;
 	grp->MtrlIdx = SPEC_DEFAULT;
 	grp->TexIdx = SPEC_DEFAULT;
 	for (int n = 0; n < MAXTEX; n++) {
@@ -98,8 +99,7 @@ OGLMesh::OGLMesh (MESHHANDLE hMesh, bool asTemplate)
 		// no deep copy here - texture templates shouldn't be modified by vessels
 	}
 	nMtrl = oapiMeshMaterialCount (hMesh);
-	if (nMtrl)
-		Mtrl = new OGLMaterial[nMtrl];
+	Mtrl = nMtrl ? new OGLMaterial[nMtrl] : nullptr;
 	for (i = 0; i < nMtrl; i++)
 		CopyMaterial (Mtrl+i, oapiMeshMaterial (hMesh, i));
 }
@@ -112,21 +112,24 @@ OGLMesh::OGLMesh (const OGLMesh &mesh)
 	bTemplate = false;
 	bModulateMatAlpha = mesh.bModulateMatAlpha;
 	nGrp = mesh.nGrp;
-	Grp = new GROUPREC*[nGrp];
+	Grp = nGrp ? new GROUPREC*[nGrp] : nullptr;
 	for (i = 0; i < nGrp; i++) {
 		Grp[i] = new GROUPREC;
 		CopyGroup (Grp[i], mesh.Grp[i]);
 	}
 	nTex = mesh.nTex;
-	Tex = new OGLTexture *[nTex];
+	Tex = nTex ? new OGLTexture *[nTex] : nullptr;
 	for (i = 0; i < nTex; i++) {
 		Tex[i] = mesh.Tex[i];
 		// no deep copy here - texture templates shouldn't be modified by vessels
 	}
 	nMtrl = mesh.nMtrl;
-	if (nMtrl)
+	if (nMtrl) {
 		Mtrl = new OGLMaterial[nMtrl];
-	memcpy (Mtrl, mesh.Mtrl, nMtrl*sizeof(OGLMaterial));
+		memcpy (Mtrl, mesh.Mtrl, nMtrl*sizeof(OGLMaterial));
+	} else {
+		Mtrl = nullptr;
+	}
 }
 
 OGLMesh::~OGLMesh ()
@@ -154,8 +157,12 @@ int OGLMesh::AddGroup (GROUPREC *grp, bool deepcopy)
 	}
 	delete []Grp;
 	Grp = tmp;
-	if (deepcopy) CopyGroup (Grp[nGrp], grp);
-	else          Grp[nGrp] = grp;
+	if (deepcopy) {
+		Grp[nGrp] = new GROUPREC;
+		CopyGroup (Grp[nGrp], grp);
+	} else {
+		Grp[nGrp] = grp;
+	}
 
 	return nGrp++;
 }
@@ -290,7 +297,8 @@ void RecomputeTangents(NTTVERTEX *vtx, uint16_t *idx, int nVtx, int nIdx, bool b
 
 		for (unsigned int i = 0 ; i < nVtx ; i++) {
 			glm::vec3 tangent{vtx[i].tx,vtx[i].ty,vtx[i].tz};
-			tangent = glm::normalize(tangent);
+			const float len = glm::length(tangent);
+			tangent = len > 1e-6f ? tangent / len : glm::vec3(0.0f, 0.0f, 1.0f);
 			vtx[i].tx = tangent.x;
 			vtx[i].ty = tangent.y;
 			vtx[i].tz = tangent.z;
@@ -576,6 +584,9 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 	sundir.z = sd.z;
 */
     Renderer::Bind(meshShader);
+	const uint32_t amb = g_client->mRenderContext.ambient;
+	meshShader->SetVec3("u_GlobalAmbient", glm::vec3(
+		(amb & 0xff) / 255.0f, ((amb >> 8) & 0xff) / 255.0f, ((amb >> 16) & 0xff) / 255.0f));
 	Renderer::PushLights();
 
 	auto vp = c->GetViewProjectionMatrix();
@@ -589,11 +600,12 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 		meshShader->SetFloat("u_ModulateAlpha", 0.0);
 	}
 
-	int g, j, n, mi, pmi, ti, pti, uflag, wrap, zb = 0, owrap = 0;
+	int g, j, n, mi = SPEC_INHERIT, pmi = -1, ti = SPEC_INHERIT, pti = -1, uflag, wrap, zb = 0, owrap = 0;
 	bool skipped = false;
 	bool texstage[MAXTEX] = {false};
 //	bool specular = false;
 	bool lighting = true;
+	bool textured = false;
 
 	OGLMaterial *mat = &defmat;
 	for (g = 0; g < nGrp; g++) {
@@ -611,7 +623,7 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 
 
 		if (mi != SPEC_INHERIT && (!g || mi != pmi)) {
-			mat = (mi != SPEC_DEFAULT ? Mtrl+mi : &defmat);
+			mat = ((uint32_t)mi != SPEC_DEFAULT && mi >= 0 && mi < nMtrl ? Mtrl+mi : &defmat);
 
 /*
 			if (bEnableSpecular) {
@@ -629,7 +641,6 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 		meshShader->SetVec4("u_Material.specular", mat->specular);
 		meshShader->SetVec4("u_Material.emissive", mat->emissive);
 		meshShader->SetFloat("u_Material.specular_power", mat->specular_power);
-		meshShader->SetFloat("u_MatAlpha", mat->diffuse.a);
 
 		// set primary texture
 		if ((ti = Grp[g]->TexIdx) == SPEC_INHERIT && skipped) // find last valid texture
@@ -638,11 +649,15 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 		if ((uint32_t)ti != SPEC_INHERIT && (!g || (ti != pti))) {
 			OGLTexture * tx = nullptr;
 			if ((uint32_t)ti != SPEC_DEFAULT) {
-				tx = (ti < TEXIDX_MFD0 ? Tex[ti] : (OGLTexture *)g_client->GetMFDSurface(ti-TEXIDX_MFD0));
-			} else tx = nullptr;
+				if (ti >= TEXIDX_MFD0)
+					tx = (OGLTexture *)g_client->GetMFDSurface(ti-TEXIDX_MFD0);
+				else if (ti >= 0 && ti < nTex)
+					tx = Tex[ti];
+			}
             if(tx == nullptr) {
                 glBindTexture(GL_TEXTURE_2D,  0);
                 meshShader->SetFloat("u_Textured", 0.0);
+                textured = false;
             } else {
 
 				if(tx->m_NormTexId) {
@@ -664,10 +679,11 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 
 				Renderer::CheckError("glBindTexture");
                 meshShader->SetFloat("u_Textured", 1.0);
-                meshShader->SetFloat("u_MatAlpha", 1.0);
+                textured = true;
             }
 			pti = ti;
 		}
+		meshShader->SetFloat("u_MatAlpha", textured ? 1.0f : mat->diffuse.a);
 
 		// set additional textures
         /*
@@ -695,8 +711,10 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 			dev->SetRenderState (D3DRENDERSTATE_WRAP0, owrap = wrap);
 */
 
-		if (!(uflag & 0x4) != lighting)
+		if (!(uflag & 0x4) != lighting) {
 			Renderer::EnableLighting (lighting = !lighting);
+			Renderer::PushLights();
+		}
 /*
 		if(Grp[g]->zBias) {
 			glEnable( GL_POLYGON_OFFSET_FILL );
@@ -736,7 +754,10 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 	if (zb)        dev->SetRenderState (D3DRENDERSTATE_ZBIAS, 0);
 	if (specular)  dev->SetRenderState (D3DRENDERSTATE_SPECULARENABLE, FALSE);
 */
-	if (!lighting) Renderer::EnableLighting(true);
+	if (!lighting) {
+		Renderer::EnableLighting(true);
+		Renderer::PushLights();
+	}
 /*
 	for (n = 0; n < MAXTEX; n++) {
 		if (texstage[n])

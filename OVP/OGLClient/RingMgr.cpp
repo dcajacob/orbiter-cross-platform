@@ -50,13 +50,15 @@ void RingManager::GlobalInit ()
 
 void RingManager::SetMeshRes (unsigned int res)
 {
+	res = std::min(res, (unsigned int)(MAXRINGRES - 1));
 	if (res != rres) {
 		rres = res;
 		if (!mesh[res])
 			mesh[res] = CreateRing (irad, orad, 8+res*4);
 		if (!ntex)
 			ntex = LoadTextures();
-		tres = std::min (rres, ntex-1);
+		if (ntex)
+			tres = std::min (rres, ntex-1);
 	}
 }
 
@@ -70,6 +72,7 @@ unsigned int RingManager::LoadTextures ()
 
 bool RingManager::Render (OGLCamera *c, glm::mat4 &mWorld, bool front)
 {
+	if (rres >= MAXRINGRES || !mesh[rres] || !ntex || !tex[tres]) return false;
 	MATRIX3 grot;
 	glm::vec3 q(mWorld[0][0], mWorld[1][0], mWorld[2][0]);
 	float scale = glm::length(q);
@@ -158,10 +161,10 @@ OGLMesh *RingManager::CreateRing (double irad, double orad, int nsect)
 	OGLMesh::GROUPREC *grp = new OGLMesh::GROUPREC;
 	grp->nVtx = 2*count;
 	grp->nIdx = 6*(count - 1);
-	grp->Idx = new uint16_t[grp->nIdx+12];
+	grp->Idx = new uint16_t[grp->nIdx];
 
 	NTTVERTEX *Vtx;
-	Vtx = grp->Vtx = new NTTVERTEX[grp->nVtx+4];
+	Vtx = grp->Vtx = new NTTVERTEX[grp->nVtx];
 	uint16_t *Idx = grp->Idx;
 
 	double alpha = PI/(double)nsect;
@@ -170,7 +173,7 @@ OGLMesh *RingManager::CreateRing (double irad, double orad, int nsect)
 	float fo = (float)(0.5*(1.0-orad/nrad));
 	float fi = (float)(0.5*(1.0-irad/nrad));
 
-	for (i = j = 0; i < count + 2; i++) {
+	for (i = j = 0; i < (int)count; i++) {
 		double phi = i*2.0*alpha;
 		float cosp = (float)cos(phi), sinp = (float)sin(phi);
 		Vtx[i*2].x = nrad*cosp;  Vtx[i*2+1].x = ir*cosp;
@@ -182,7 +185,7 @@ OGLMesh *RingManager::CreateRing (double irad, double orad, int nsect)
 		else        Vtx[i*2].tu = 1.0f-fo,  Vtx[i*2+1].tu = 1.0f-fi; //1.0f-fac;
 		Vtx[i*2].tv = 0.0f, Vtx[i*2+1].tv = 1.0f;
 
-		if (j<=grp->nIdx-6) {
+		if (i < (int)count - 1) {
 			Idx[j++] = i*2;
 			Idx[j++] = i*2+1;
 			Idx[j++] = i*2+2;
@@ -194,7 +197,7 @@ OGLMesh *RingManager::CreateRing (double irad, double orad, int nsect)
 
     grp->VBA = std::make_unique<VertexArray>();
     grp->VBA->Bind();
-    grp->VBO = std::make_unique<VertexBuffer>(grp->Vtx, (grp->nVtx+4) * sizeof(NTTVERTEX));
+    grp->VBO = std::make_unique<VertexBuffer>(grp->Vtx, grp->nVtx * sizeof(NTTVERTEX));
     grp->VBO->Bind();
 
     glVertexAttribPointer(
@@ -244,7 +247,7 @@ OGLMesh *RingManager::CreateRing (double irad, double orad, int nsect)
     glEnableVertexAttribArray(3);
     Renderer::CheckError("glEnableVertexAttribArray2");
 
-    grp->IBO = std::make_unique<IndexBuffer>(grp->Idx, grp->nIdx + 12);
+    grp->IBO = std::make_unique<IndexBuffer>(grp->Idx, grp->nIdx);
     grp->IBO->Bind();
     grp->VBA->UnBind();
 

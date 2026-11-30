@@ -35,7 +35,7 @@ vec3 CalcNormal()
 void main()
 {
     vec4 cTex = vec4(1.0, 1.0, 1.0, u_MatAlpha);
-    vec3 Base = (u_Material.ambient.rgb * lights[0].dcvAmbient.rgb) + u_Material.emissive.rgb;
+    vec3 Base = (u_Material.ambient.rgb * (lights[0].dcvAmbient.rgb + u_GlobalAmbient)) + u_Material.emissive.rgb;
     vec4 cSpec = u_Material.specular;
 
     if(u_Textured)

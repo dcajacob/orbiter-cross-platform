@@ -26,6 +26,7 @@ struct ParticleSpec {
 	double alpha0;  // alpha value at creation
 	double t0;
 	int texidx;
+	float smokeSeed;
 	uint32_t flag;
 	ParticleSpec *prev, *next;
 };
@@ -34,9 +35,8 @@ struct NTAVERTEX {
 	float x;     ///< vertex x position
 	float y;     ///< vertex y position
 	float z;     ///< vertex z position
-	float nx;    ///< vertex x normal
-	float ny;    ///< vertex y normal
-	float nz;    ///< vertex z normal
+	float smokeU, smokeV; ///< advected coordinates for procedural smoke
+	float smokeStrength;
 	float tu;    ///< vertex u texture coordinate
 	float tv;    ///< vertex v texture coordinate
 	float alpha;
@@ -94,7 +94,6 @@ protected:
 	void SetDParticleCoords (const VECTOR3 &ppos, double scale, NTAVERTEX *vtx);
 	void SetEParticleCoords (const VECTOR3 &ppos, double scale, NTAVERTEX *vtx);
 	void SetShadowCoords (const VECTOR3 &ppos, const VECTOR3 &cdir, double scale, TAVERTEX *vtx);
-	void CalcNormals (const VECTOR3 &ppos, NTAVERTEX *vtx);
 	virtual void SetMaterial (glm::vec4 &col) { col.r = col.g = col.b = 1; }
 	void RenderDiffuse (OGLCamera *c);
 	void RenderEmissive (OGLCamera *c);
@@ -111,7 +110,8 @@ protected:
 	double size0;  // particle base size at creation
 	double t0; // time of last particle created
 	bool active;   // source emitting particles?
-	bool diffuse; // particles have diffuse component (need normals)
+	bool diffuse;
+	bool turbulentSmoke = false;
 
 	PARTICLESTREAMSPEC::LEVELMAP lmap; // level mapping method
 	double lmin, lmax;                 // used for level mapping

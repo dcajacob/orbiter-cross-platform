@@ -14,3 +14,4 @@ uniform float u_MatAlpha;
 
 uniform vec3 u_ViewPos;
 uniform vec3 u_bgcol;
+uniform vec3 u_GlobalAmbient;

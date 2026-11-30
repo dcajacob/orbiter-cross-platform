@@ -106,11 +106,27 @@ Scene::~Scene ()
 	ExitResources();
 }
 
+void Scene::SetViewportSize (int w, int h)
+{
+	viewW = w;
+	viewH = h;
+	if (cam) cam->SetSize(w, h);
+}
+
+void Scene::UpdateVesselAnimations ()
+{
+	for (VOBJREC *pv = vobjFirst; pv; pv = pv->next) {
+		if (pv->vobj && pv->vobj->IsActive() && oapiGetObjectType(pv->vobj->Object()) == OBJTP_VESSEL)
+			static_cast<vVessel*>(pv->vobj)->UpdateAnimations();
+	}
+}
+
 void Scene::Initialise ()
 {
 	OBJHANDLE hSun = oapiGetGbodyByIndex(0); // generalise later
 	light = new OGLLight (hSun, OGLLight::Directional, this, 0);
 	light->light.enabled = 1;
+	g_client->mRenderContext.ambient = *(oapi::UInt32*)g_client->GetConfigParam (CFGPRM_AMBIENTLEVEL) * 0x01010101;
 
     // Use the state cache consistently. A raw glDisable(GL_BLEND) here left
     // the cache claiming blending was enabled, making cloud alpha opaque.
@@ -259,7 +275,7 @@ void Scene::AddLocalLight (const LightEmitter *le, const vObject *vo, int idx)
 		float tanp = tan(P * 0.5f);
 
 		lght.light.dvFalloff = 1.0f;
-		lght.light.dvTheta = 1.0f / (cosu - cosp);
+		lght.light.dvTheta = 1.0f / std::max(1e-5f, cosu - cosp);
 		lght.light.dvPhi = cosp;
 		} break;
 	}
@@ -646,8 +662,14 @@ void Scene::Render (bool cockpitOverlay)
 		if (skp)
 			g_client->clbkReleaseSketchpad(skp);
 	} else {
-		if (surfLabelsActive)
+		if (surfLabelsActive) {
+			for (i = 0; i < np; i++) {
+				OBJHANDLE hObj = plist[i].vo->Object();
+				if (oapiGetObjectType(hObj) == OBJTP_PLANET)
+					static_cast<vPlanet*>(plist[i].vo)->ActivateLabels(false);
+			}
 			surfLabelsActive = false;
+		}
 	}
 
 
@@ -693,14 +715,8 @@ void Scene::Render (bool cockpitOverlay)
 
 		if (locallight) {
 			for (i = 1; i < nlight; i++) {
-				switch (lightlist[i].plight->GetVisibility()) {
-				case LightEmitter::VIS_EXTERNAL:
-					Renderer::LightEnable (i, true);
-					break;
-				case LightEmitter::VIS_COCKPIT:
-					AddLocalLight (lightlist[i].plight, lightlist[i].vobj, i);
-					break;
-				}
+				const auto vis = lightlist[i].plight->GetVisibility();
+				Renderer::LightEnable (i, (vis & LightEmitter::VIS_EXTERNAL) != 0);
 			}
 		}
 
@@ -724,14 +740,11 @@ void Scene::Render (bool cockpitOverlay)
 
 		if (locallight) {
 			for (i = 1; i < nlight; i++) {
-				switch (lightlist[i].plight->GetVisibility()) {
-				case LightEmitter::VIS_EXTERNAL:
-					Renderer::LightEnable (i, false);
-					break;
-				case LightEmitter::VIS_COCKPIT:
+				const auto vis = lightlist[i].plight->GetVisibility();
+				if (vis & LightEmitter::VIS_COCKPIT)
 					AddLocalLight (lightlist[i].plight, lightlist[i].vobj, i);
-					break;
-				}
+				else
+					Renderer::LightEnable (i, false);
 			}
 		}
 		// should also check for internal meshes

@@ -82,8 +82,11 @@ bool TileLabel::Read()
 		sprintf (path, "%s/Label/%02d/%06d/%06d.lab", tile->mgr->CbodyName(), lvl+4, ilat, ilng);
 		g_client->PlanetTexturePath(path, texpath);
 
-		std::ifstream ifs(RendererFilePath(texpath));
-		if (ifs.good()) {
+		std::string resolved;
+		std::ifstream ifs;
+		if (RendererResolveFilePath(texpath, resolved))
+			ifs.open(resolved);
+		if (ifs.is_open() && ifs.good()) {
 			ifs >> typestr >> lat >> lng >> altstr;
 			if (!CompareLabelText(altstr, "nan")) alt = std::numeric_limits<double>::quiet_NaN();
 			else alt = std::atof(altstr);

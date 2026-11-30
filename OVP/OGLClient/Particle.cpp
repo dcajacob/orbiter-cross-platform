@@ -22,6 +22,7 @@
 #include "OGLMesh.h"
 #include "OGLCamera.h"
 #include "Renderer.h"
+#include <algorithm>
 
 std::unique_ptr<VertexArray> OGLParticleStream::eVBA;
 std::unique_ptr<VertexBuffer> OGLParticleStream::eVBO;
@@ -29,7 +30,7 @@ std::unique_ptr<IndexBuffer> OGLParticleStream::IBO;
 std::unique_ptr<VertexArray> OGLParticleStream::dVBA;
 std::unique_ptr<VertexBuffer> OGLParticleStream::dVBO;
 
-static NTAVERTEX evtx[MAXPARTICLE*4]; // vertex list for emissive trail (no normals)
+static NTAVERTEX evtx[MAXPARTICLE*4]; // vertex list for emissive trail
 static NTAVERTEX dvtx[MAXPARTICLE*4]; // vertex list for diffusive trail
 static uint16_t idx[MAXPARTICLE*6];  // index list
 
@@ -123,7 +124,7 @@ void OGLParticleStream::GlobalInit ()
 	Renderer::CheckError("glVertexAttribPointer0");
 	glEnableVertexAttribArray(0);
 
-	//normal
+	// Smoke coordinates and strength (zero for emissive particles).
 	glVertexAttribPointer(
 	1,                  // attribute 0. No particular reason for 0, but must match the layout in the shader.
 	3,                  // size
@@ -182,7 +183,7 @@ void OGLParticleStream::GlobalInit ()
 	Renderer::CheckError("glVertexAttribPointer0");
 	glEnableVertexAttribArray(0);
 
-	//normal
+	// Smoke coordinates and strength (zero for emissive particles).
 	glVertexAttribPointer(
 	1,                  // attribute 0. No particular reason for 0, but must match the layout in the shader.
 	3,                  // size
@@ -320,7 +321,10 @@ ParticleSpec *OGLParticleStream::CreateParticle (const VECTOR3 &pos, const VECTO
 	p->size = size;
 	p->alpha0 = alpha;
 	p->t0 = oapiGetSimTime();
-	p->texidx = (renderer_random::Next() & 7) * 4;
+	const int textureChoice = renderer_random::Next();
+	p->texidx = (textureChoice & 7) * 4;
+	// Reuse the texture draw so particle and simulation RNG order is preserved.
+	p->smokeSeed = ((textureChoice >> 3) & 1023) * (1.0f / 1024.0f);
 	p->flag = 0;
 	p->next = NULL;
 	p->prev = plast;
@@ -493,53 +497,9 @@ void OGLParticleStream::SetShadowCoords (const VECTOR3 &ppos, const VECTOR3 &cdi
 	vtx[3].z = (float)(ppos.z+uz-vz);
 }
 
-void OGLParticleStream::CalcNormals (const VECTOR3 &ppos, NTAVERTEX *vtx)
-{
-	VECTOR3 cdir = unit (ppos);
-	double ux, uy, uz, vx, vy, vz, len;
-	if (cdir.y || cdir.z) {
-		ux =  0;
-		uy =  cdir.z;
-		uz = -cdir.y;
-		len = 3.0 / sqrt (uy*uy + uz*uz);
-		uy *= len;
-		uz *= len;
-		vx = cdir.y*cdir.y + cdir.z*cdir.z;
-		vy = -cdir.x*cdir.y;
-		vz = -cdir.x*cdir.z;
-		len = 3.0 / sqrt(vx*vx + vy*vy + vz*vz);
-		vx *= len;
-		vy *= len;
-		vz *= len;
-	} else {
-		ux = 0;
-		uy = 1.0;
-		uz = 0;
-		vx = 0;
-		vy = 0;
-		vz = 1.0;
-	}
-	static float scale = (float)(1.0/sqrt(19.0));
-	vtx[0].nx = scale*(float)(-cdir.x-ux-vx);
-	vtx[0].ny = scale*(float)(-cdir.y-uy-vy);
-	vtx[0].nz = scale*(float)(-cdir.z-uz-vz);
-	vtx[1].nx = scale*(float)(-cdir.x-ux+vx);
-	vtx[1].ny = scale*(float)(-cdir.y-uy+vy);
-	vtx[1].nz = scale*(float)(-cdir.z-uz+vz);
-	vtx[2].nx = scale*(float)(-cdir.x+ux+vx);
-	vtx[2].ny = scale*(float)(-cdir.y+uy+vy);
-	vtx[2].nz = scale*(float)(-cdir.z+uz+vz);
-	vtx[3].nx = scale*(float)(-cdir.x+ux-vx);
-	vtx[3].ny = scale*(float)(-cdir.y+uy-vy);
-	vtx[3].nz = scale*(float)(-cdir.z+uz-vz);
-}
-
 void OGLParticleStream::Render (OGLCamera *c)
 {
 	if (!pfirst) return;
-//	dev->SetTransform (D3DTRANSFORMSTATE_WORLD, &mWorld);
-
-//	if (prevtex != tex) dev->SetTexture (0, prevtex = tex);
 
 	if (diffuse) RenderDiffuse (c);
 	else         RenderEmissive (c);
@@ -556,7 +516,6 @@ void OGLParticleStream::RenderDiffuse (OGLCamera *c)
 	};
 
 	ParticleSpec *p;
-	int i0, j, n, stride = np/16+1;
 	float *u, *v;
 	NTAVERTEX *vtx;
 
@@ -576,18 +535,24 @@ void OGLParticleStream::RenderDiffuse (OGLCamera *c)
 	SetMaterial (color);
 	particleShader->SetVec4("u_Color", color);
 
-	CalcNormals (plast->pos - cam_ref, dvtx);
+	const double simTime = oapiGetSimTime();
+	constexpr float smokeScale = 3.6f;
 	int cnt=0;
-	for (p = pfirst, vtx = dvtx, n = i0 = 0; p; p = p->next) {
+	for (p = pfirst, vtx = dvtx; p; p = p->next) {
 		cnt++;
 		SetDParticleCoords (p->pos - cam_ref, p->size, vtx);
 		u = tu + p->texidx;
 		v = tv + p->texidx;
-		float alpha = (float)std::max (0.1, p->alpha0*(1.0-(oapiGetSimTime()-p->t0)*ipht2));
-		for (j = 0; j < 4; j++, vtx++) {
-			vtx->nx = dvtx[j].nx;
-			vtx->ny = dvtx[j].ny;
-			vtx->nz = dvtx[j].nz;
+		const double age = simTime - p->t0;
+		const float alpha = (float)std::max (0.1, p->alpha0*(1.0-age*ipht2));
+		const float smokeAge = (float)std::clamp(age, 0.0, 30.0);
+		const float strength = turbulentSmoke ? std::min(smokeAge * 1.5f, 1.0f) : 0.0f;
+		const float smokeU = p->smokeSeed * 71.0f + smokeAge * 0.34f;
+		const float smokeV = p->smokeSeed * 47.0f - smokeAge * 0.23f;
+		for (int j = 0; j < 4; j++, vtx++) {
+			vtx->smokeU = smokeU + (j == 1 || j == 2 ? smokeScale : 0.0f);
+			vtx->smokeV = smokeV + (j >= 2 ? smokeScale : 0.0f);
+			vtx->smokeStrength = strength;
 			vtx->tu = u[j];
 			vtx->tv = v[j];
 			vtx->alpha = alpha;
@@ -625,7 +590,7 @@ void OGLParticleStream::RenderEmissive (OGLCamera *c)
 	auto vp = c->GetViewProjectionMatrix();
 	particleShader->SetMat4("u_ViewProjection", *vp);
 	particleShader->SetMat4("u_Model", mModel);
-	glm::vec4 color;
+	glm::vec4 color(1.0f);
 	SetMaterial (color);
 	particleShader->SetVec4("u_Color", color);
 	int cnt=0;
@@ -670,6 +635,7 @@ ExhaustStream::ExhaustStream (RendererHost *_gc, OBJHANDLE hV,
 : OGLParticleStream (_gc, pss)
 {
 	Attach (hV, thref, thdir, srclevel);
+	turbulentSmoke = tex == deftex;
 	hPlanet = 0;
 }
 
@@ -679,6 +645,7 @@ ExhaustStream::ExhaustStream (RendererHost *_gc, OBJHANDLE hV,
 : OGLParticleStream (_gc, pss)
 {
 	Attach (hV, ref, _dir, srclevel);
+	turbulentSmoke = tex == deftex;
 	hPlanet = 0;
 }
 
@@ -733,7 +700,7 @@ void ExhaustStream::Update (double dt)
 					VECTOR3 dp = s * (r/length(s)-1.0);
 					p->pos += dp;
 
-					static double dv_scale = length(vv)*0.2;
+					double dv_scale = length(vv)*0.2;
 					VECTOR3 dv = {((double)renderer_random::Next()/(double)renderer_random::Maximum-0.5)*dv_scale,
 								  ((double)renderer_random::Next()/(double)renderer_random::Maximum-0.5)*dv_scale,
 								  ((double)renderer_random::Next()/(double)renderer_random::Maximum-0.5)*dv_scale};

@@ -242,6 +242,7 @@ public:
 	inline const ELEVHANDLE ElevMgr() const { return emgr; }
 	inline const int GridRes() const { return gridRes; }
 	inline const double ElevRes() const { return elevRes; }
+	static void SetResolutionScale (int height);
 
 protected:
 	MATRIX4 WorldMatrix (int ilng, int nlng, int ilat, int nlat);

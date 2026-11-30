@@ -45,6 +45,7 @@ public:
 	vPlanet (OBJHANDLE _hObj, const Scene *scene);
 	~vPlanet ();
 
+	static void GlobalExit ();
 	bool Update ();
 	void CheckResolution ();
 	bool Render () override;

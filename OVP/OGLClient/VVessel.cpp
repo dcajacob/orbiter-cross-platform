@@ -361,6 +361,7 @@ bool vVessel::Render (bool internalpass)
 
 		if (bCockpit) {
 			if (internalpass && (vismode & MESHVIS_EXTPASS)) continue;
+			if (!internalpass && !(vismode & MESHVIS_EXTPASS)) continue;
 			if (!(vismode & MESHVIS_COCKPIT)) {
 				if ((!bVC) || (!(vismode & MESHVIS_VC))) continue;
 			}
@@ -391,7 +392,7 @@ bool vVessel::Render (bool internalpass)
 		if (bVC) {
 
 			// render VC HUD
-			if (sHUD && hudspec->nmesh == i) {
+			if (internalpass && sHUD && hudspec->nmesh == i) {
 				Renderer::Bind(meshUnlitShader);
 				auto vp = scn->GetCamera()->GetViewProjectionMatrix();
 				meshUnlitShader->SetMat4("u_ViewProjection", *vp);

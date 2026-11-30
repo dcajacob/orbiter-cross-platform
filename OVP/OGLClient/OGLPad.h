@@ -113,6 +113,7 @@ public:
 #endif
     float rotationRadians = 0;
     std::string m_facename;
+    std::string m_fontkey;
     std::string m_fontfile;
 	bool antialiased = true;
 };
