@@ -89,7 +89,6 @@ def main():
         result["renderer_modules"][renderer] = digest(runtime / f"NativeModules/Graphics/{client}.so")
         with flight_display(args.cache / "phase6-wayland-input-tools-final", run / "display", renderer="gl") as seat:
             variables = dict(seat.environment, SDL_VIDEODRIVER="wayland", SDL_AUDIODRIVER="dummy",
-                             VK_DRIVER_FILES="/usr/share/vulkan/icd.d/intel_icd.json",
                              ORBITER_ASSETS=str(assets), ORBITER_CELESTIAL_DATA=str(data), ORBITER_PLANETS=str(planets),
                              XDG_CACHE_HOME=str(run / "cache"), XDG_DATA_HOME=str(run / "user"))
             variables.pop("LD_LIBRARY_PATH", None)

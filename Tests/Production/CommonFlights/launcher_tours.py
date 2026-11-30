@@ -132,9 +132,11 @@ def prepare_profile(args, lane, tour, run):
 
 
 @contextmanager
-def launch_qt(args, seat, profile, run):
+def launch_qt(args, seat, profile, run, capture_dir=None, lane=None):
     env = dict(seat.environment, QT_QPA_PLATFORM="wayland", SDL_VIDEODRIVER="wayland", SDL_AUDIODRIVER="dummy",
                XDG_CONFIG_HOME=str(run / "settings"), XDG_DATA_HOME=str(run / "data"), XDG_CACHE_HOME=str(run / "cache"))
+    if capture_dir is not None and lane in ("vulkan", "d3d9"):
+        env[f"ORBITER_{lane.upper()}_CAPTURE_DIR"] = str(capture_dir)
     # Trace the launcher's wait status only. The simulator runs normally.
     cmd = ["strace", "-D", "-qq", "-e", "trace=wait4,waitid", "-e", "signal=SIGCHLD",
            "-o", run / "launcher-wait.log", args.launcher, "--search", profile]
@@ -158,8 +160,12 @@ def run_tour(args, lane, tour, run):
     run.mkdir(parents=True)
     profile, engine, libraries, scenario, save, hashes = prepare_profile(args, lane, tour, run)
     menu = run / "session/menu-windows.csv"
+    capture_screenshots = bool(getattr(args, "capture_screenshots", False))
+    capture_dir = (run / "screenshots") if capture_screenshots else None
+    if capture_dir is not None:
+        capture_dir.mkdir(parents=True, exist_ok=True)
     with Compositor(args.cache / "phase6-wayland-input-tools-final", run / "display", renderer="gl") as seat, \
-            launch_qt(args, seat, profile, run) as launcher:
+            launch_qt(args, seat, profile, run, capture_dir=capture_dir, lane=lane) as launcher:
         def key(pid, code, down):
             seat.command(f"key {pid} {code} {int(down)}", allow_unmapped=not down)
             time.sleep(.2)
@@ -265,7 +271,10 @@ def run_tour(args, lane, tour, run):
         session_log = (run / "session/orbiter-session.log").read_text(errors="replace")
         if not re.search(r"scene samples: 4 \(requested 4\)", session_log):
             raise RuntimeError("The tour did not run with 4× MSAA")
-        return dict(passed=True, renderer=lane, scenario=tour.name, command=command, pid=pid,
-                    f4_menu_frames=menu_frames, final_camera=camera, elapsed_seconds=elapsed,
-                    stable_seconds=round(elapsed - samples[-2]["seconds"], 2), exit_code=0,
-                    returned_to_launcher=True, samples=4, sha256=hashes)
+        result = dict(passed=True, renderer=lane, scenario=tour.name, command=command, pid=pid,
+                      f4_menu_frames=menu_frames, final_camera=camera, elapsed_seconds=elapsed,
+                      stable_seconds=round(elapsed - samples[-2]["seconds"], 2), exit_code=0,
+                      returned_to_launcher=True, samples=4, sha256=hashes)
+        if capture_dir is not None:
+            result["screenshots"] = sorted(str(p) for p in capture_dir.glob("*") if p.is_file())
+        return result

@@ -1265,6 +1265,9 @@ struct Scene::Device {
             Use(split ? vesselCloud : vessel);
             gpu->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
             gpu->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+            gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             gpu->SetRenderState(D3DRS_ZWRITEENABLE, pass == DrawPass::Opaque);
             gpu->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW);
             gpu->SetPixelShaderConstantF(52,black.data(),1);

@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--launcher", default="orbiter-qt-launcher", help="Qt project launcher executable")
     parser.add_argument("--output", type=Path, required=True, help="New directory for all evidence")
     parser.add_argument("--jobs", type=int, choices=range(1, 8), default=3, help="Concurrent checks (default: 3)")
+    parser.add_argument("--capture-screenshots", action="store_true", help="Capture screenshots during launcher tours")
     args = parser.parse_args()
     args.root = args.root.resolve()
     args.cache = args.cache.resolve()

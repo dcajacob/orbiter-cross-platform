@@ -56,9 +56,11 @@ def fly(args, compositor, name):
     if name == "moon":
         (run / "playback.enabled").touch()
     config = inputs / "flight.cfg"
+    planets = args.root / "planets" if (args.root / "planets").is_dir() else args.cache / "archive-data"
+    data = args.root / "data" if (args.root / "data").is_dir() else args.cache / "native-celestial-data"
     cmd = [engine / "orbiter-production", "--assets", args.root / "assets",
-           "--modules", engine / "NativeModules", "--planets", args.cache / "archive-data",
-           "--data", args.cache / "native-celestial-data", "--graphics", args.renderer,
+           "--modules", engine / "NativeModules", "--planets", planets,
+           "--data", data, "--graphics", args.renderer,
            "--config", config, "--scenario", scenario, "--fixed-step", step, "--ticks", ticks,
            "--render-every", stride, "--isolated-renderer-random", "--run",
            "--save", save, "--evidence", run]
@@ -77,11 +79,11 @@ def fly(args, compositor, name):
     with compositor(args.cache / "phase6-wayland-input-tools-final", run / "display", renderer="gl") as seat:
         env = dict(seat.environment)
         dxvk = args.cache / "nassp9-apollo7/remaining-missions/wine-baseline/dxvk/usr/lib"
-        sdl = args.cache / "d3d9-dxvk/native-deps/usr/lib/x86_64-linux-gnu"
+        local_sdl = Path("/work/sdl-build")
+        sdl = local_sdl if (local_sdl / "libSDL3.so.0").is_file() else args.cache / "d3d9-dxvk/native-deps/usr/lib/x86_64-linux-gnu"
         libraries = (engine, engine / "lib", engine / "NativeModules/Plugin") if (engine / "runtime.json").is_file() else (engine, sdl, dxvk)
         env.update(LD_LIBRARY_PATH=os.pathsep.join(map(str, libraries)),
                    SDL_VIDEODRIVER="wayland", SDL_AUDIODRIVER="dummy",
-                   VK_DRIVER_FILES="/usr/share/vulkan/icd.d/intel_icd.json",
                    XDG_DATA_HOME=str(run / "user"), XDG_CACHE_HOME=str(run / "cache"),
                    ORBITER_COMMON_FRAME_TIME=str(capture), ORBITER_COMMON_FRAME_OUTPUT=str(run / "opengl-frame.ppm"))
         if args.renderer == "opengl" and os.environ.get("ORBITER_COMMON_OBSERVER"):

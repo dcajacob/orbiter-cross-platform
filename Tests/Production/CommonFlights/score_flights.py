@@ -208,8 +208,15 @@ def main():
         sparse = results["atlantis_sparse"]["gap_m"].get("clear")
         matrix["atlantis_clearance_repeatable"] = (
             normal is not None and sparse is not None and abs(normal - sparse) < 0.005)
-    report["passed"] = all(all(value if key != "atlantis_hull_near_black" else not value
-                               for key, value in matrix.items()) for matrix in report["flight_matrix"].values())
+    trace_ok = all(
+        trace.get("byte_identical") or (trace.get("same_tick_and_vessel") and trace.get("max_position_difference_m", 1.0) < 1e-3)
+        for traces in report["flight_state_vs_vulkan"].values()
+        for trace in traces.values()
+    )
+    report["flight_state_determinism_passed"] = trace_ok
+    report["passed"] = trace_ok and all(
+        all(value if key != "atlantis_hull_near_black" else not value
+            for key, value in matrix.items()) for matrix in report["flight_matrix"].values())
     report.update(host_sha256=host_hashes.pop(), sdk_header_sha256=sdk_hashes.pop(),
                   scenario_sha256={k:sorted(v) for k,v in scenario_hashes.items()})
     if args.require_samples is not None:
