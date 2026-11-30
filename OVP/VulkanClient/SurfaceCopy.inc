@@ -22,7 +22,9 @@ Color Mix(const Color& a, const Color& b, unsigned weightA, unsigned weightB)
     return out;
 }
 
-Color ReadPixel(const TextureData& texture, unsigned x, unsigned y)
+} // namespace
+
+std::array<std::uint8_t, 4> ReadTexturePixel(const TextureData& texture, unsigned x, unsigned y)
 {
     if (!texture.blockBytes) {
         const auto* pixel = texture.pixels.data() + (std::size_t(y) * texture.width + x) * 4;
@@ -58,13 +60,13 @@ Color ReadPixel(const TextureData& texture, unsigned x, unsigned y)
 }
 
 // Orbiter also loads some instrument atlases as DDS and then draws into them.
-void MakeWritable(TextureData& image)
+void MakeTextureWritable(TextureData& image)
 {
     if (image.format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) {
         std::vector<std::uint8_t> pixels(std::size_t(image.width) * image.height * 4);
         for (unsigned y = 0; y < image.height; ++y) {
             for (unsigned x = 0; x < image.width; ++x) {
-                const auto color = ReadPixel(image, x, y);
+                const auto color = ReadTexturePixel(image, x, y);
                 std::memcpy(pixels.data() + (std::size_t(y) * image.width + x) * 4, color.data(), 4);
             }
         }
@@ -77,5 +79,3 @@ void MakeWritable(TextureData& image)
         image.levels = 1;
     }
 }
-
-} // namespace

@@ -1,6 +1,9 @@
 // Licensed under the MIT License
 #pragma once
 #include "OrbiterScene.h"
+#ifndef _WIN32
+#include "SketchpadFont.h"
+#endif
 
 namespace orbiter::vulkan {
 
@@ -8,8 +11,15 @@ namespace orbiter::vulkan {
 struct CockpitFont final : oapi::Font {
     int height;
     std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> atlas{nullptr,SDL_DestroySurface};
+#ifndef _WIN32
+    std::unique_ptr<SketchpadFont> proportional;
+#endif
     CockpitFont(int h, bool prop, const char* face, FontStyle style, int angle)
-        : Font(h, prop, face, style, angle), height(std::max(1, std::abs(h))) {}
+        : Font(h, prop, face, style, angle), height(std::max(1, std::abs(h))) {
+#ifndef _WIN32
+        if (prop) proportional = SketchpadFont::Load(face, h, style & FONT_BOLD, style & FONT_ITALIC);
+#endif
+    }
 };
 struct CockpitPen final : oapi::Pen {
     int style, width;

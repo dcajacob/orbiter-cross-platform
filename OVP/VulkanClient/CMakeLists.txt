@@ -42,11 +42,17 @@ add_custom_command(OUTPUT "${shader_header}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
     DEPENDS ${shader_objects} EmbedShaders.cmake
     VERBATIM)
-add_library(VulkanClient MODULE CockpitSketchpad.cpp Panel.cpp CloudMap.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
+add_library(VulkanClient MODULE CockpitSketchpad.cpp Panel.cpp PanelGeometry.cpp TextureData.cpp CloudMap.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
 target_compile_features(VulkanClient PRIVATE cxx_std_17)
 target_include_directories(VulkanClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(VulkanClient PRIVATE SDL3::SDL3 Threads::Threads)
 set_target_properties(VulkanClient PROPERTIES PREFIX "")
+if(NOT WIN32)
+    find_package(Freetype REQUIRED)
+    find_package(Fontconfig REQUIRED)
+    target_sources(VulkanClient PRIVATE SketchpadFont.cpp)
+    target_link_libraries(VulkanClient PRIVATE Freetype::Freetype Fontconfig::Fontconfig)
+endif()
 
 if(NOT WIN32 AND EXISTS "${ORBITER_ENGINE_BUILD}/native-sdk/OrbiterNativeBuild.h")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ORBITER_ENGINE_BUILD}/native-sdk/OrbiterNativeBuild.h")

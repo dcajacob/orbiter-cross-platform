@@ -49,7 +49,7 @@ public:
     void NewGuiFrame() { scene_.NewGuiFrame(); }
     void FinishGui() { scene_.FinishGui(); }
     void ShutdownGui() { scene_.ShutdownGui(); }
-    std::uint64_t GuiTexture(SURFHANDLE s) { return reinterpret_cast<std::uintptr_t>(scene_.PanelTextureFor(Lookup(s))); }
+    std::uint64_t GuiTexture(SURFHANDLE s) { return scene_.GuiTexture(Lookup(s)); }
     void BeginPanelFrame() { scene_.BeginPanelFrame(); }
     void Panel(SURFHANDLE*, MESHHANDLE, const MATRIX3&, float alpha, bool additive,
         const std::function<SURFHANDLE(int)>& mfd);
@@ -77,24 +77,24 @@ public:
     }
 #endif
     void OpenWorld(const SurfaceArchive& archive);
+    void OpenWorld(std::filesystem::path archive);
     void CaptureFrame(std::filesystem::path path) { scene_.Capture(std::move(path)); }
     void CloseWorld() noexcept;
-    using RegisterPilot = std::function<void(OBJHANDLE,VISHANDLE)>;
-    void SetPilotRegistration(RegisterPilot callback) { registerPilot_ = std::move(callback); }
+    using RegisterVisual = std::function<void(OBJHANDLE, VISHANDLE)>;
+    void SetVisualRegistration(RegisterVisual callback) { registerVisual_ = std::move(callback); }
     MESHHANDLE DeviceMesh(VISHANDLE, unsigned);
-    int ReadGroup(DEVMESHHANDLE, unsigned, GROUPREQUESTSPEC*);
-    int EditGroup(DEVMESHHANDLE, unsigned, GROUPEDITSPEC*);
-    int SetMaterial(DEVMESHHANDLE, unsigned, const MATERIAL*);
-    bool SetTexture(DEVMESHHANDLE, unsigned, SURFHANDLE);
+    int ReadMeshGroup(DEVMESHHANDLE, unsigned, GROUPREQUESTSPEC*) const;
+    int EditMeshGroup(DEVMESHHANDLE, int, GROUPEDITSPEC*);
+    int SetMeshMaterial(DEVMESHHANDLE, int, const MATERIAL*);
+    bool SetMeshTexture(DEVMESHHANDLE, int, SURFHANDLE);
     void UpdateAttachmentPoses();
     void RemoveVessel(OBJHANDLE) noexcept;
-    bool Present(unsigned width, unsigned height, bool vesselShadows, const std::vector<CockpitDisplay>&);
+    bool Present(unsigned width, unsigned height, bool vesselShadows, const std::vector<CockpitDisplay>& = {});
     std::string FlightTitle() const;
     void Close() noexcept;
 
 private:
     SURFHANDLE Add(TextureData);
-    bool ReplaceTextureSlot(MESHHANDLE, unsigned slot, SURFHANDLE);
     struct SurfaceBase {
         unsigned index;
         OBJHANDLE handle;
@@ -104,15 +104,22 @@ private:
     };
     void LoadBase(const SurfaceBase&, const SceneFrame&);
     bool UpdateBases(const VECTOR3& eye);
+    struct MeshInstance {
+        std::unique_ptr<void, decltype(&oapiDeleteMesh)> mesh{nullptr, &oapiDeleteMesh};
+        std::map<unsigned, std::uint64_t> paintedRevisions;
+    };
     struct VesselVisual {
         VesselPose pose;
         bool poseUploadPending = false;
         // An engaged null handle denotes an exterior, load-on-demand mesh.
         std::vector<std::optional<MESHHANDLE>> meshSlots;
+        std::vector<MESHHANDLE> deviceTemplates;
+        std::map<unsigned, MeshInstance> instances;
+        std::map<SURFHANDLE, std::pair<unsigned, std::uint64_t>> cockpitTextures;
         std::vector<CockpitDisplay> displays;
-        std::map<SURFHANDLE, unsigned> displaySlots;
-        std::map<unsigned, std::uint64_t> revisions;
         bool pilotSeat = false;
+        bool meshChanged = false;
+        bool registered = false;
         std::vector<Vertex> shadow;
         std::optional<double> shadowTime;
         bool retained = false;
@@ -124,22 +131,13 @@ private:
     VesselUpdate UpdateVessels(const SceneFrame& camera, const SceneFrame& ground,
         const BodyView& view, unsigned height, bool vesselShadows, bool refreshShadow, bool terrainRecentered,
         const std::vector<CockpitDisplay>& displays);
-    void RefreshMeshes(const VESSEL&, VesselVisual&, bool internal, const std::vector<CockpitDisplay>&);
+    void RefreshMeshes(const VESSEL&, VesselVisual&, bool pilotSeat, const std::vector<CockpitDisplay>&);
     void AppendMesh(MESHHANDLE, SceneMesh&, std::vector<VertexRange>&,
         std::map<SURFHANDLE, unsigned>& textureSlots, std::optional<DrawPass> pass = {},
         SURFHANDLE surfaceTexture = nullptr,
         unsigned meshIndex = ~0u, const std::vector<CockpitDisplay>& displays = {},
         bool dgCockpit = false) const;
-    struct PilotMesh {
-        MESHHANDLE mesh = nullptr;
-        std::set<unsigned> changed;
-        bool rebuild = false;
-    };
-    RegisterPilot registerPilot_;
-    OBJHANDLE pilot_ = nullptr;
-    std::array<PilotMesh,2> pilotMeshes_{};
-    void SetPilot(OBJHANDLE);
-    PilotMesh* FindDevice(DEVMESHHANDLE);
+    RegisterVisual registerVisual_;
     Scene scene_;
     BaseMeshes baseMeshes_;
     bool baseShadows_ = true;

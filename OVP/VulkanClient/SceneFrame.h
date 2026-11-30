@@ -14,6 +14,24 @@
 
 namespace orbiter::vulkan {
 
+#ifdef ORBITER_DXVK_NATIVE
+inline constexpr char clientName[] = "D3D9/DXVK";
+inline constexpr char moduleName[] = "Community D3D9 client (DXVK Native)";
+inline constexpr char captureDirEnv[] = "ORBITER_D3D9_CAPTURE_DIR";
+inline constexpr char captureFpsEnv[] = "ORBITER_D3D9_CAPTURE_FPS";
+inline constexpr char traceEnv[] = "ORBITER_D3D9_FRAME_TRACE";
+inline constexpr char windowTitle[] = "Orbiter [D3D9/DXVK]";
+inline constexpr char frameFile[] = "d3d9-frame.bmp";
+#else
+inline constexpr char clientName[] = "Vulkan";
+inline constexpr char moduleName[] = "Native Vulkan client";
+inline constexpr char captureDirEnv[] = "ORBITER_VULKAN_CAPTURE_DIR";
+inline constexpr char captureFpsEnv[] = "ORBITER_VULKAN_CAPTURE_FPS";
+inline constexpr char traceEnv[] = "ORBITER_VULKAN_FRAME_TRACE";
+inline constexpr char windowTitle[] = "Orbiter [Vulkan]";
+inline constexpr char frameFile[] = "vulkan-frame.bmp";
+#endif
+
 inline void SceneLog(std::string message)
 {
 #ifdef _WIN32
@@ -82,6 +100,7 @@ struct BodyView {
     VECTOR3 sun{};
     double radius = 1.0, altitude = 0.0, horizontal = 1.0, vertical = 1.0;
 };
+using EarthView = BodyView;
 
 inline SceneFrame ObjectFrame(OBJHANDLE object)
 {

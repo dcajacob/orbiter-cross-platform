@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Open the installed renderer chooser with per-user settings for each renderer."""
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root / "libexec"))
+from launch_linux import personal_profile, seed_file
+
+locations = []
+joystick_template = os.environ.get("ORBITER_JOYSTICK_TEMPLATE", "")
+for renderer in ("opengl", "vulkan", "d3d9"):
+    profile = personal_profile(root / "profiles" / renderer)
+    if joystick_template:
+        template_path = Path(joystick_template)
+        if template_path.is_file():
+            seed_file(template_path, profile.with_name("Orbiter.cfg.joystick"))
+    locations.extend(("--search", str(profile)))
+program = root / "bin/orbiter-qt-launcher"
+os.execv(program, [str(program), *locations, *sys.argv[1:]])

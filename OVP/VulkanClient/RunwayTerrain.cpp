@@ -371,7 +371,7 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
     }
     if (result.recentered) {
         std::ostringstream message;
-        message << "Vulkan " << bodyName_ << " tiles: center " << center.level << '/' << center.row << '/' << center.column
+        message << clientName << " " << bodyName_ << " tiles: center " << center.level << '/' << center.row << '/' << center.column
                 << ", " << visible_.size() << " visible, "
                 << std::count_if(wanted_.begin(), wanted_.end(), [&](const TileKey& key) { return !tiles_.count(key); })
                 << " waiting";
@@ -549,7 +549,7 @@ void RunwayTerrain::ProjectShadow(const SceneFrame& ground, const SceneFrame& sh
             if (converged) break;
         }
         const auto y = groundHeight + 0.025;
-        projected.push_back({{float(east), float(y), float(north)}, {0, 1, 0}, {0, 0}});
+        projected.push_back({{float(east), float(y), float(north)}, {0, 1, 0}, {vertex.uv[0], vertex.uv[1]}});
     }
 }
 

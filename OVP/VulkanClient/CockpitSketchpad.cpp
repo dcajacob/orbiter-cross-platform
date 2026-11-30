@@ -29,12 +29,30 @@ public:
     void GetOrigin(int* x, int* y) const override { *x=ox_; *y=oy_; }
     oapi::UInt32 GetCharSize() override { return (charWidth()<<16) | charHeight(); }
     oapi::UInt32 GetTextWidth(const char* s, int n) override {
-        return s ? charWidth()*(n>0 ? size_t(n) : std::strlen(s)) : 0;
+        if (!s || n == 0) return 0;
+        const std::string text(s, n > 0 ? size_t(n) : std::strlen(s));
+#ifndef _WIN32
+        auto& font = font_ ? *font_ : fallback_;
+        if (font.proportional) {
+            oapi::UInt32 total = 0;
+            for (unsigned char c : text) total += oapi::UInt32(std::max(0, font.proportional->Get(c).advance));
+            return total;
+        }
+#endif
+        return charWidth() * oapi::UInt32(text.size());
     }
     bool Text(int x, int y, const char* s, int n) override {
         if (!s) return false;
-        std::string text(s,n>0 ? size_t(n) : std::strlen(s));
-        const int w=charWidth(), h=charHeight(), length=w*int(text.size());
+        if (n == 0) return true;
+        std::string text(s, n > 0 ? size_t(n) : std::strlen(s));
+        auto& font = font_ ? *font_ : fallback_;
+#ifndef _WIN32
+        const int h = font.proportional ? std::max(1, font.proportional->ascent) : charHeight();
+#else
+        const int h = charHeight();
+#endif
+        const int w = charWidth();
+        const int length = int(GetTextWidth(text.data(), int(text.size())));
         x+=ox_; y+=oy_;
         if (horizontal_==CENTER) x-=length/2;
         if (horizontal_==RIGHT) x-=length;
@@ -48,7 +66,20 @@ public:
         // Keep vector and text operations in call order when the software
         // renderer buffers lines. Each font owns its antialiased, sized atlas.
         SDL_FlushRenderer(renderer_.get());
-        auto& font = font_ ? *font_ : fallback_;
+#ifndef _WIN32
+        if (font.proportional) {
+            for (unsigned char c : text) {
+                const auto& glyph = font.proportional->Get(c);
+                if (glyph.ink) {
+                    SDL_SetSurfaceColorMod(glyph.ink.get(), Uint8(text_), Uint8(text_>>8), Uint8(text_>>16));
+                    SDL_Rect dst{x + glyph.left, y + glyph.top, glyph.ink->w, glyph.ink->h};
+                    if (!SDL_BlitSurface(glyph.ink.get(), nullptr, surface_.get(), &dst)) return false;
+                }
+                x += glyph.advance;
+            }
+            return true;
+        }
+#endif
         if (!font.atlas) {
             static const std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> master(
                 SDL_LoadPNG_IO(SDL_IOFromConstMem(cockpitFontPng,sizeof(cockpitFontPng)),true),SDL_DestroySurface);
@@ -82,7 +113,8 @@ public:
     void Rectangle(int x0,int y0,int x1,int y1) override {
         if (brush_) {
             color(brush_->color);
-            const SDL_FRect box{float(ox_+x0),float(oy_+y0),float(x1-x0),float(y1-y0)};
+            const int left = std::min(x0, x1), top = std::min(y0, y1);
+            const SDL_FRect box{float(ox_+left),float(oy_+top),float(std::abs(x1-x0)),float(std::abs(y1-y0))};
             SDL_RenderFillRect(renderer_.get(),&box);
         }
         Line(x0,y0,x1,y0); Line(x1,y0,x1,y1); Line(x1,y1,x0,y1); Line(x0,y1,x0,y0);

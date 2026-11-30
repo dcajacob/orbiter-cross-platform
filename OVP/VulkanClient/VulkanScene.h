@@ -15,6 +15,10 @@
 #include <tuple>
 #include <vector>
 
+#if defined(ORBITER_VULKAN_IMGUI) || defined(ORBITER_DXVK_IMGUI)
+#define ORBITER_SHARED_IMGUI 1
+#endif
+
 namespace orbiter::vulkan {
 
 struct Vertex {
@@ -36,6 +40,10 @@ struct TextureData {
 };
 
 TextureData ReadCloudMap(const std::filesystem::path&, int maxLevel);
+std::array<std::uint8_t, 4> ReadTexturePixel(const TextureData&, unsigned x, unsigned y);
+void MakeTextureWritable(TextureData&);
+unsigned MipCount(unsigned width, unsigned height);
+unsigned LevelSize(const TextureData&, unsigned width, unsigned height);
 TextureData ReadDds(const std::filesystem::path& path);
 TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesystem::path& label);
 
@@ -58,7 +66,7 @@ struct MaterialUniform {
     std::array<float, 4> specular{}; // RGB reflectance and Orbiter specular power
 };
 
-enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, CockpitHud, EffectAlpha, EffectAdd, ShadowOnly };
+enum class DrawPass { Terrain, BaseTile, Pavement, GroundShadow, PavementShadow, Shadow, Opaque, Translucent, ShadowOnly, CockpitMfd, CockpitHud, EffectAlpha, EffectAdd };
 
 struct Group {
     unsigned firstIndex;
@@ -67,6 +75,12 @@ struct Group {
     MaterialUniform material;
     DrawPass pass;
     bool castsShadow;
+    unsigned userFlags = 0;
+#ifdef ORBITER_DXVK_NATIVE
+    unsigned sourceMaterial = ~0u;
+    bool pbr = false, convertReflectivity = false;
+    std::array<float, 4> reflect{}, fresnel{}, smoothness{1, 1, 0, 0};
+#endif
 };
 
 struct SceneMesh {
@@ -104,7 +118,7 @@ struct FrameTimings {
 struct PanelVertex { float x, y, u, v; };
 class Scene {
 public:
-    Scene() = default;
+    Scene();
 #ifndef _WIN32
     void GatherLocalLights(bool enabled, unsigned limit) { localLights_.Gather(enabled, limit); }
     void SetEffects(const orbiter::production::EffectFrame* frame) { effects_ = frame; }
@@ -114,11 +128,12 @@ public:
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
 
-    void Open(SDL_Window*, bool trace, int requestedSamples);
+    void Open(SDL_Window*, bool trace, int requestedSamples = 1);
+    void SetPlanet(const std::filesystem::path&, OBJHANDLE);
     void SetShip(OBJHANDLE, const SceneMesh&);
     void AddBase(unsigned index, const SceneMesh&, bool shadows);
     void RemoveBase(unsigned index) noexcept;
-    void UpdateDisplay(OBJHANDLE, unsigned slot, const TextureData&);
+    void UpdateCockpitTexture(OBJHANDLE, unsigned slot, const TextureData&);
     void SetShipPose(OBJHANDLE, const std::vector<Vertex>&);
     void SetCloudMap(OBJHANDLE, const TextureData&, const std::filesystem::path&, int maxLevel);
     void UpdateCloudDetail(BodyView&);
@@ -126,13 +141,13 @@ public:
     void SelectTiles(OBJHANDLE body, const std::set<TileKey>& visible, const std::set<TileKey>& pending);
     void SetShadow(OBJHANDLE, const std::vector<Vertex>&);
     void RemoveShip(OBJHANDLE) noexcept;
-    bool Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view, const std::vector<BodyView>& distant = {},
-        const std::filesystem::path& sample = {});
+    bool Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view,
+        const std::vector<BodyView>& distant = {}, const std::filesystem::path& sample = {});
     void InitGui();
     void NewGuiFrame();
     void FinishGui();
     void ShutdownGui();
-    SDL_GPUTexture* PanelTextureFor(const TextureData*);
+    std::uint64_t GuiTexture(const TextureData*);
     void BeginPanelFrame() { panelBatches_.clear(); panelVertices_.clear(); }
     void PanelGroup(const TextureData*, const MESHGROUP&, const MATRIX3&, float alpha, bool additive);
     void ForgetPanelTexture(const TextureData*);
@@ -147,7 +162,23 @@ private:
 #ifndef _WIN32
     const orbiter::production::EffectFrame* effects_ = nullptr;
 #endif
-
+    struct PanelBatch {
+        const TextureData* image;
+        Uint32 first, count;
+        float alpha;
+        bool additive;
+    };
+    std::vector<PanelVertex> panelVertices_;
+    std::vector<PanelBatch> panelBatches_;
+    TextureData panelWhite_;
+    SceneLocalLights localLights_;
+    std::filesystem::path capture_;
+    bool mapUpdated_ = false;
+    FrameTimings timings_;
+#ifdef ORBITER_DXVK_NATIVE
+    struct Device;
+    std::unique_ptr<Device> d3d_;
+#else
     struct CloudMaps {
         SDL_GPUTexture* global = nullptr;
         std::filesystem::path path;
@@ -163,25 +194,16 @@ private:
     std::vector<SDL_GPUTexture*> retiredPanelTextures_;
     void RetirePanelTexture(SDL_GPUTexture*);
     void ReleaseRetiredPanelTextures();
-    struct PanelBatch {
-        const TextureData* image;
-        Uint32 first, count;
-        float alpha;
-        bool additive;
-    };
     struct PanelTexture {
         SDL_GPUTexture* gpu = nullptr;
         std::uint64_t revision = 0;
     };
     void OpenPanel(SDL_GPUShader*, SDL_GPUShader*);
     void PreparePanel();
+    SDL_GPUTexture* PanelTextureFor(const TextureData*);
     void DrawPanel(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, unsigned width, unsigned height);
     void ClearPanel() noexcept;
-    std::vector<PanelVertex> panelVertices_;
-    std::vector<PanelBatch> panelBatches_;
     std::map<const TextureData*, PanelTexture> panelTextures_;
-    TextureData panelWhite_;
-    SceneLocalLights localLights_;
     SDL_GPUBuffer* effectsBuffer_ = nullptr;
     SDL_GPUGraphicsPipeline* effectsAlpha_ = nullptr;
     SDL_GPUGraphicsPipeline* effectsAdd_ = nullptr;
@@ -246,7 +268,6 @@ private:
     SDL_GPUGraphicsPipeline* CreatePipeline(SDL_GPUShader*, SDL_GPUShader*, DrawPass);
     void ResizeDepth(unsigned, unsigned);
     void SaveFrame(SDL_GPUCommandBuffer*, SDL_GPUTexture*, SDL_GPUTexture*, unsigned, unsigned, const std::filesystem::path& sample);
-    std::filesystem::path capture_;
 
     SDL_Window* window_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -260,6 +281,7 @@ private:
     SDL_GPUGraphicsPipeline* terrain_ = nullptr;
     SDL_GPUGraphicsPipeline* opaque_ = nullptr;
     SDL_GPUGraphicsPipeline* translucent_ = nullptr;
+    SDL_GPUGraphicsPipeline* mfd_ = nullptr;
     SDL_GPUGraphicsPipeline* hud_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_ = nullptr;
     SDL_GPUTextureFormat depthFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -273,14 +295,13 @@ private:
     SDL_GPUGraphicsPipeline* groundShadow_ = nullptr;
     SDL_GPUGraphicsPipeline* pavementShadow_ = nullptr;
     SDL_GPUSampler* shadowSampler_ = nullptr;
-    bool mapUpdated_ = false;
     bool trace_ = false;
-    FrameTimings timings_;
     std::map<OBJHANDLE, std::map<TileKey, GroundTile>> terrainTiles_;
     void DrawTerrain(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, const BodyView&);
     unsigned width_ = 0;
     unsigned height_ = 0;
     bool claimed_ = false;
+#endif
 };
 
 void Require(bool, const char*);

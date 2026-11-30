@@ -8,7 +8,7 @@
 #include "Production/FlightEffects.h"
 #include "Config.h"
 #include "../OGLClient/SceneSamples.h"
-#ifdef ORBITER_VULKAN_IMGUI
+#ifdef ORBITER_SHARED_IMGUI
 #include "Production/NativeCockpitUi.h"
 #include "imgui_impl_sdl3.h"
 #endif
@@ -79,23 +79,28 @@ constexpr struct {
     {SDL_SCANCODE_KP_PERIOD, OAPI_KEY_DECIMAL}, {SDL_SCANCODE_KP_ENTER, OAPI_KEY_NUMPADENTER}
 };
 
+oapi::SdkPoint FramebufferPoint(float x, float y, float density)
+{
+    return {int(x * density), int(y * density)};
+}
+
 class Client final : public NativeGraphics {
 public:
     ~Client() override { Close(); }
 
     void Open() override
     {
-        Require(SDL_InitSubSystem(SDL_INIT_VIDEO), "Initialize Vulkan window");
+        Require(SDL_InitSubSystem(SDL_INIT_VIDEO), "Initialize SDL video");
         initialized_ = true;
         joystick_.Open();
-        scene_.SetPilotRegistration([](OBJHANDLE h,VISHANDLE v) {
+        scene_.SetVisualRegistration([](OBJHANDLE h,VISHANDLE v) {
             if (v) RenderRegisterVisual(h,v); else RenderUnregisterVisual(h);
         });
         const auto& config = GetNativeRenderContext().configuration->CfgDevPrm;
         SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
         if (config.bFullscreen) flags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-        window_ = SDL_CreateWindow("Orbiter [Vulkan]", config.WinW, config.WinH, flags);
-        Require(window_ != nullptr, "Open Vulkan window");
+        window_ = SDL_CreateWindow(windowTitle, config.WinW, config.WinH, flags);
+        Require(window_ != nullptr, "Open SDL window");
         SDL_GetWindowSizeInPixels(window_, &width_, &height_);
         scene_.Open(window_, [](OBJHANDLE base) {
             OrbiterScene::BaseGeometry geometry;
@@ -116,15 +121,16 @@ public:
         // SDL pointer positions use window coordinates. Orbiter picks in framebuffer pixels.
         const float density = SDL_GetWindowPixelDensity(window_);
         const auto mouse = [&](RenderMouseAction action, float x, float y, double wheel = 0) {
-            input.mouse.push_back({action, int(x * density), int(y * density), wheel});
+            const auto point = FramebufferPoint(x, y, density);
+            input.mouse.push_back({action, point.x, point.y, wheel});
         };
         bool captureKeys = false;
-#ifdef ORBITER_VULKAN_IMGUI
+#ifdef ORBITER_SHARED_IMGUI
         captureKeys = guiReady_ && CockpitGuiCapturesKeyboard();
 #endif
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-#ifdef ORBITER_VULKAN_IMGUI
+#ifdef ORBITER_SHARED_IMGUI
             if (guiReady_) ImGui_ImplSDL3_ProcessEvent(&event);
 #endif
             switch (event.type) {
@@ -138,8 +144,8 @@ public:
                 break;
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP: {
-                if (captureKeys) break;
                 const bool down = event.type == SDL_EVENT_KEY_DOWN;
+                if (captureKeys && down) break;
                 if (down && event.key.scancode == SDL_SCANCODE_ESCAPE) input.close = true;
                 if (!event.key.repeat) {
                     for (const auto& key : flightKeys) {
@@ -152,10 +158,17 @@ public:
                 break;
             }
             case SDL_EVENT_WINDOW_FOCUS_LOST:
+                input.mouse.push_back({RenderMouseAction::LeftUp, 0, 0, 0});
                 input.mouse.push_back({RenderMouseAction::RightUp, 0, 0, 0});
                 break;
             case SDL_EVENT_MOUSE_MOTION:
-                mouse(RenderMouseAction::Move, event.motion.x, event.motion.y);
+                if (SDL_GetWindowRelativeMouseMode(window_)) {
+                    cameraCursor_.x += event.motion.xrel;
+                    cameraCursor_.y += event.motion.yrel;
+                    mouse(RenderMouseAction::Move, cameraCursor_.x, cameraCursor_.y);
+                } else {
+                    mouse(RenderMouseAction::Move, event.motion.x, event.motion.y);
+                }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP: {
@@ -216,7 +229,7 @@ public:
                 << frame.smoke << ',' << frame.glow << ',' << frame.reentry << ',' << frame.vertices.size() << ',' << capture << '\n';
         }
         if (capture) {
-            scene_.CaptureFrame(context.evidence / "vulkan-frame.bmp");
+            scene_.CaptureFrame(context.evidence / frameFile);
             capturePending_ = false;
         }
         return scene_.Present(unsigned(width_), unsigned(height_), context.configuration->CfgVisualPrm.bVesselShadows,
@@ -224,6 +237,7 @@ public:
     }
     void CloseSession() override
     {
+        SetCameraRotation(false);
         scene_.SetEffects(nullptr);
         effects_.Clear();
         if (exhaustTexture_) scene_.Release(exhaustTexture_);
@@ -245,7 +259,7 @@ public:
     }
 
     SURFHANDLE LoadTextureResource(const char* name, oapi::UInt32) override { return LoadSurface(name); }
-    SURFHANDLE clbkLoadSurface(const char* name, oapi::UInt32, bool) override { return LoadSurface(name); }
+    SURFHANDLE clbkLoadSurface(const char* name, oapi::UInt32, bool path) override { return LoadSurface(name, path); }
     bool ReleaseTextureResource(SURFHANDLE handle) override { return scene_.Release(handle); }
     const void* GetConfigParam(oapi::UInt32 type) const override { return RenderConfig(type); }
     const std::vector<LABELLIST>& GetCelestialMarkers() const override { return RenderCelestialMarkers(); }
@@ -293,14 +307,37 @@ public:
     }
     oapi::SdkPoint CursorPosition() const override
     {
-        float x = 0, y = 0;
-        SDL_GetMouseState(&x, &y);
-        return {int(x), int(y)};
+        SDL_FPoint cursor = cameraCursor_;
+        if (!SDL_GetWindowRelativeMouseMode(window_)) SDL_GetMouseState(&cursor.x, &cursor.y);
+        return FramebufferPoint(cursor.x, cursor.y, SDL_GetWindowPixelDensity(window_));
     }
     void SetCursorPosition(oapi::SdkPoint point) override
-    { SDL_WarpMouseInWindow(window_, float(point.x), float(point.y)); }
+    {
+        const float density = SDL_GetWindowPixelDensity(window_);
+        if (density <= 0) return;
+        const SDL_FPoint cursor{point.x / density, point.y / density};
+        if (SDL_GetWindowRelativeMouseMode(window_)) {
+            // Orbiter recentres after every drag step. Keep its anchor virtual while grabbed.
+            cameraCursor_ = cursor;
+        } else {
+            SDL_WarpMouseInWindow(window_, cursor.x, cursor.y);
+        }
+    }
     void SetCameraRotation(bool active) override
-    { SDL_SetWindowMouseGrab(window_, active); }
+    {
+        auto& context = GetNativeRenderContext();
+        if (active == context.cameraRotating) return;
+        if (active) {
+            SDL_GetMouseState(&cameraCursor_.x, &cameraCursor_.y);
+            if (!SDL_SetWindowRelativeMouseMode(window_, true)) SDL_SetWindowMouseGrab(window_, true);
+        } else if (SDL_GetWindowRelativeMouseMode(window_)) {
+            SDL_WarpMouseInWindow(window_, cameraCursor_.x, cameraCursor_.y);
+            SDL_SetWindowRelativeMouseMode(window_, false);
+        } else {
+            SDL_SetWindowMouseGrab(window_, false);
+        }
+        context.cameraRotating = active;
+    }
 
     oapi::Font* CreateFontResource(int height, bool prop, const char* face, FontStyle style, int orientation) override
     { return new CockpitFont(height, prop, face, style, orientation); }
@@ -311,10 +348,14 @@ public:
     oapi::Brush* CreateBrushResource(oapi::UInt32 color) override { return new CockpitBrush(color); }
     void ReleaseBrushResource(oapi::Brush* brush) override { delete brush; }
 
-#ifdef ORBITER_VULKAN_IMGUI
+#ifdef ORBITER_SHARED_IMGUI
     void InitGui() override
     {
+#ifdef ORBITER_DXVK_IMGUI
+        Require(ImGui_ImplSDL3_InitForOther(window_), "Initialize SDL dialog input");
+#else
         Require(ImGui_ImplSDL3_InitForSDLGPU(window_), "Initialize SDL dialog input");
+#endif
         try {
             scene_.InitGui();
             guiReady_ = true;
@@ -380,18 +421,26 @@ public:
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, bool additive) override
     { clbkRender2DPanel(surfaces, mesh, tx, 1.0f, additive); }
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, float alpha, bool additive) override
-    { scene_.Panel(surfaces, mesh, *tx, alpha, additive, RenderCockpitMfd); }
+    {
+        if (!surfaces || !mesh) return;
+        static const MATRIX3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        scene_.Panel(surfaces, mesh, tx ? *tx : identity, alpha, additive, RenderCockpitMfd);
+    }
+#ifdef ORBITER_SHARED_IMGUI
     std::uint64_t GuiTextureId(SURFHANDLE s) override { return scene_.GuiTexture(s); }
+#else
+    std::uint64_t GuiTextureId(SURFHANDLE) override { return 0; }
+#endif
     oapi::Sketchpad* AcquireSketchpad(SURFHANDLE s) override { return OpenCockpitSketchpad(scene_,s); }
     oapi::Sketchpad* AcquireRasterSketchpad(SURFHANDLE s) override { return AcquireSketchpad(s); }
     void ReleaseSketchpadResource(oapi::Sketchpad* pad) override { delete pad; }
-    int MeshGroup(DEVMESHHANDLE m, oapi::UInt32 i, GROUPREQUESTSPEC* s) override { return scene_.ReadGroup(m,i,s); }
+    int MeshGroup(DEVMESHHANDLE m, oapi::UInt32 i, GROUPREQUESTSPEC* s) override { return scene_.ReadMeshGroup(m,i,s); }
     MESHHANDLE clbkGetMesh(VISHANDLE v, oapi::UInt i) override { return scene_.DeviceMesh(v,i); }
-    int EditMeshGroup(DEVMESHHANDLE m, int i, GROUPEDITSPEC* s) override { return scene_.EditGroup(m,i,s); }
-    bool SetMeshTexture(DEVMESHHANDLE m, int i, SURFHANDLE t) override { return scene_.SetTexture(m,i,t); }
+    int EditMeshGroup(DEVMESHHANDLE m, int i, GROUPEDITSPEC* s) override { return scene_.EditMeshGroup(m,i,s); }
+    bool SetMeshTexture(DEVMESHHANDLE m, int i, SURFHANDLE t) override { return scene_.SetMeshTexture(m,i,t); }
     bool clbkSaveSurfaceToImage(SURFHANDLE, const char*, oapi::ImageFileFormat, float) override { return false; }
     bool SetMeshProperty(DEVMESHHANDLE, int, int) override { return false; }
-    int SetMeshMaterial(DEVMESHHANDLE m, int i, const MATERIAL* s) override { return scene_.SetMaterial(m,i,s); }
+    int SetMeshMaterial(DEVMESHHANDLE m, int i, const MATERIAL* s) override { return scene_.SetMeshMaterial(m,i,s); }
     oapi::ParticleStream* Exhaust(PARTICLESTREAMSPEC* spec, OBJHANDLE object, const double* level,
         const VECTOR3* pos, const VECTOR3* dir) override
     {
@@ -413,22 +462,25 @@ private:
     FlightEffects effects_;
     SURFHANDLE exhaustTexture_ = nullptr, trailTexture_ = nullptr;
     std::ofstream effectTrace_;
-    SURFHANDLE LoadSurface(const char* name)
+    SURFHANDLE LoadSurface(const char* name, bool path = false)
     {
-        char path[4096] = {};
-        if (!name || !RenderTexturePath(name, path, false)) return nullptr;
+        char resolved[4096] = {};
+        if (!name || !RenderTexturePath(name, resolved, path)) return nullptr;
         try {
-            return scene_.Load(path);
+            return scene_.Load(resolved);
         } catch (const std::exception& error) {
-            std::clog << "Runway33 texture: " << error.what() << '\n';
+            std::clog << clientName << " texture: " << error.what() << '\n';
             return nullptr;
         }
     }
     mutable OrbiterScene scene_;
     SDL_Window* window_ = nullptr;
+    SDL_FPoint cameraCursor_{};
     int width_ = 0;
     int height_ = 0;
+#ifdef ORBITER_SHARED_IMGUI
     bool guiReady_ = false;
+#endif
     SdlFlightJoystick joystick_;
     bool initialized_ = false;
     bool loaded_ = false;
@@ -454,7 +506,7 @@ void ORBITER_NATIVE_CALL Shutdown(void* instance) noexcept
 
 const OrbiterNativeModuleDescriptor descriptor{
     sizeof(descriptor), ORBITER_NATIVE_BOOTSTRAP_VERSION, sizeof(void*),
-    ORBITER_NATIVE_GRAPHICS, "Runway 33 Vulkan client", ORBITER_NATIVE_SDK_BUILD,
+    ORBITER_NATIVE_GRAPHICS, moduleName, ORBITER_NATIVE_SDK_BUILD,
     ORBITER_NATIVE_CPP_ABI, Initialize, Shutdown
 };
 

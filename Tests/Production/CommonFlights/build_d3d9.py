@@ -4,11 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
-
-
-RENDERER_COMMIT = "8e4cf3ef2061b9f401064608fad28d8c747ef777"
 
 
 def main():
@@ -17,9 +13,9 @@ def main():
     parser.add_argument("--engine", type=Path, required=True,
                         help="Release host build containing native-sdk and the two production libraries")
     parser.add_argument("--work", type=Path, required=True,
-                        help="SSD scratch parent for a fresh source tree, object files and temporary files")
+                        help="SSD scratch parent for object files and temporary files")
     parser.add_argument("--renderer-repo", type=Path, default=host,
-                        help="Git checkout containing the pinned D3D9 commit (default: current project)")
+                        help="Git checkout containing OVP/D3D9Client/Native (default: current project)")
     parser.add_argument("--sdl3-dir", type=Path, required=True, help="Directory containing SDL3Config.cmake (SDL 3.4+)")
     parser.add_argument("--dxvk-root", type=Path, required=True, help="DXVK Native SDL3 prefix with include/dxvk and lib")
     parser.add_argument("--vkd3d-compiler", type=Path, required=True, help="Native vkd3d-compiler with HLSL-to-d3dbc support")
@@ -27,23 +23,12 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="Parallel C++ compilation jobs (default: 4)")
     args = parser.parse_args()
     engine = args.engine.resolve()
+    source = args.renderer_repo.resolve()
     sdk = engine / "native-sdk/OrbiterNativeBuild.h"
     identity = sdk.read_bytes()
     args.work.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="native-d3d9-", dir=args.work.resolve()))
-    source = scratch / "source"
-    source.mkdir()
-    env = dict(os.environ, TMPDIR=str(scratch), GIT_CEILING_DIRECTORIES=str(scratch))
-    archive = scratch / "renderer.tar"
-    subprocess.run(["git", "-C", args.renderer_repo.resolve(), "archive", "-o", archive,
-                    RENDERER_COMMIT, "OVP/D3D9Client/Native", "OVP/D3D9Client/shaders", "OVP/VulkanClient"],
-                   env=env, check=True)
-    with tarfile.open(archive) as files:
-        files.extractall(source, filter="data")
-    archive.unlink()
-    for headers in ("Src", "Orbitersdk"):
-        (source / headers).symlink_to(host / headers, target_is_directory=True)
-    (source / "OVP/OGLClient").symlink_to(host / "OVP/OGLClient", target_is_directory=True)
+    env = dict(os.environ, TMPDIR=str(scratch))
     build = scratch / "build"
     subprocess.run(["cmake", "-S", source / "OVP/D3D9Client/Native", "-B", build, "-G", "Ninja",
                     "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", f"-DORBITER_ENGINE_BUILD={engine}",

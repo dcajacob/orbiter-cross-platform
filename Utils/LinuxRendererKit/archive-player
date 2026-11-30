@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Write a relocatable player archive from a prepared installation tree.
+set -euo pipefail
+if [[ $# != 1 || ! -x "$1/orbiter" ]]; then
+    echo 'Usage: archive-player STAGED_PLAYER > Orbiter.tar.zst' >&2
+    exit 2
+fi
+
+# These three upstream staging reports record local source paths. Runtime
+# assets, licenses and the installed native module manifest stay in the kit.
+tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+    --exclude=assets/resources.json \
+    --exclude=assets/remaining-vessels-resources.json \
+    --exclude=assets/cockpit-test-font.json \
+    -C "$1" -cf - planets data assets bin engine libexec licenses profiles README.md orbiter \
+    | zstd -q -4 -T4 -c

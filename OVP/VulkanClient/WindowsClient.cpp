@@ -38,8 +38,8 @@ public:
             if (configured) wrapped_ = SDL_CreateWindowWithProperties(props);
             SDL_DestroyProperties(props);
             Require(wrapped_ != nullptr, "Wrap Orbiter window for Vulkan");
-            scene_.SetPilotRegistration([this](OBJHANDLE h,VISHANDLE v) {
-                if (v) RegisterVisObject(h,v); else UnregisterVisObject(h);
+            scene_.SetVisualRegistration([this](OBJHANDLE h, VISHANDLE v) {
+                if (v) RegisterVisObject(h, v); else UnregisterVisObject(h);
             });
             scene_.Open(wrapped_, [this](OBJHANDLE base) {
                 OrbiterScene::BaseGeometry geometry;
@@ -143,12 +143,15 @@ public:
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, bool additive) override
     { clbkRender2DPanel(surfaces, mesh, tx, 1.0f, additive); }
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, float alpha, bool additive) override
-    { scene_.Panel(surfaces, mesh, *tx, alpha, additive, [this](int i) { return GetMFDSurface(i); }); }
+    {
+        static const MATRIX3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        scene_.Panel(surfaces, mesh, tx ? *tx : identity, alpha, additive, [this](int i) { return GetMFDSurface(i); });
+    }
     MESHHANDLE clbkGetMesh(VISHANDLE v,UINT i) override { return scene_.DeviceMesh(v,i); }
-    int clbkGetMeshGroup(DEVMESHHANDLE m,DWORD i,GROUPREQUESTSPEC* s) override { return scene_.ReadGroup(m,i,s); }
-    int clbkEditMeshGroup(DEVMESHHANDLE m,DWORD i,GROUPEDITSPEC* s) override { return scene_.EditGroup(m,i,s); }
-    bool clbkSetMeshTexture(DEVMESHHANDLE m,DWORD i,SURFHANDLE t) override { return scene_.SetTexture(m,i,t); }
-    int clbkSetMeshMaterial(DEVMESHHANDLE m,DWORD i,const MATERIAL* s) override { return scene_.SetMaterial(m,i,s); }
+    int clbkGetMeshGroup(DEVMESHHANDLE m,DWORD i,GROUPREQUESTSPEC* s) override { return scene_.ReadMeshGroup(m,i,s); }
+    int clbkEditMeshGroup(DEVMESHHANDLE m,DWORD i,GROUPEDITSPEC* s) override { return scene_.EditMeshGroup(m,int(i),s); }
+    bool clbkSetMeshTexture(DEVMESHHANDLE m,DWORD i,SURFHANDLE t) override { return scene_.SetMeshTexture(m,int(i),t); }
+    int clbkSetMeshMaterial(DEVMESHHANDLE m,DWORD i,const MATERIAL* s) override { return scene_.SetMeshMaterial(m,int(i),s); }
     oapi::Font* clbkCreateFont(int height, bool prop, const char* face, FontStyle style, int angle) const override
     { return new CockpitFont(height, prop, face, style, angle); }
     void clbkReleaseFont(oapi::Font* font) const override { delete font; }

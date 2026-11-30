@@ -2,11 +2,15 @@
 #include "OrbiterScene.h"
 #include "../OGLClient/CockpitGlass.h"
 #include "OrbiterPlanetData.h"
+#ifdef ORBITER_DXVK_NATIVE
+#include "../D3D9Client/Native/VesselMaterials.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
 #include <cctype>
 #include <charconv>
+#include <cstdlib>
 #include <limits>
 #include <cstring>
 #include <iostream>
@@ -21,7 +25,6 @@
 #endif
 
 namespace orbiter::vulkan {
-#include "SurfaceCopy.inc"
 namespace {
 
 constexpr auto defaultIndex = std::numeric_limits<std::uint32_t>::max();
@@ -119,7 +122,7 @@ TextureData* OrbiterScene::Writable(SURFHANDLE surface)
 {
     const auto it = surfaces_.find(surface);
     if (it == surfaces_.end()) return nullptr;
-    MakeWritable(*it->second);
+    MakeTextureWritable(*it->second);
     ++it->second->revision;
     return it->second.get();
 }
@@ -157,7 +160,7 @@ bool OrbiterScene::Fill(SURFHANDLE surface, unsigned x, unsigned y, unsigned wid
     auto& image = *target->second;
     if (x > image.width || y > image.height || width > image.width - x || height > image.height - y)
         return false;
-    MakeWritable(image);
+    MakeTextureWritable(image);
     bool changed = false;
     const std::uint8_t rgba[] = {std::uint8_t(color), std::uint8_t(color >> 8), std::uint8_t(color >> 16), 255};
     for (unsigned row = y; row < y + height; ++row) {
@@ -182,7 +185,7 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
     auto& output = *dest->second;
     if (x > output.width || y > output.height || sx > input->width || sy > input->height)
         return false;
-    MakeWritable(output);
+    MakeTextureWritable(output);
     width = std::min({width, output.width - x, input->width - sx});
     height = std::min({height, output.height - y, input->height - sy});
     bool changed = false;
@@ -199,7 +202,7 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
             continue;
         }
         for (unsigned col = 0; col < width; ++col) {
-            const auto rgba = ReadPixel(*input, sx + col, sy + row);
+            const auto rgba = ReadTexturePixel(*input, sx + col, sy + offset);
             auto* targetPixel = pixels + 4 * col;
             if (std::memcmp(targetPixel, rgba.data(), rgba.size()) != 0) {
                 std::memcpy(targetPixel, rgba.data(), rgba.size());
@@ -217,21 +220,21 @@ void OrbiterScene::Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShad
 {
     baseMeshes_ = std::move(baseMeshes);
     baseShadows_ = baseShadows;
-    if (const char* dir = SDL_getenv("ORBITER_VULKAN_CAPTURE_DIR"); dir && *dir) {
+    if (const char* dir = SDL_getenv(captureDirEnv); dir && *dir) {
         captureDirectory_ = dir;
         captureFps_ = 10;
-        if (const char* fps = SDL_getenv("ORBITER_VULKAN_CAPTURE_FPS"); fps && *fps) {
+        if (const char* fps = SDL_getenv(captureFpsEnv); fps && *fps) {
             const char* end = fps + std::strlen(fps);
             const auto parsed = std::from_chars(fps, end, captureFps_);
             if (parsed.ec != std::errc{} || parsed.ptr != end || captureFps_ < 1 || captureFps_ > 120)
-                throw std::runtime_error("Vulkan capture FPS must be an integer from 1 to 120");
+                throw std::runtime_error(std::string(clientName) + " capture FPS must be an integer from 1 to 120");
         }
         if (!std::filesystem::is_directory(captureDirectory_))
-            throw std::runtime_error("Vulkan capture directory does not exist");
+            throw std::runtime_error(std::string(clientName) + " capture directory does not exist");
     }
-    if (const char* path = SDL_getenv("ORBITER_VULKAN_FRAME_TRACE"); path && *path) {
+    if (const char* path = SDL_getenv(traceEnv); path && *path) {
         frameTrace_.open(std::filesystem::path(path));
-        if (!frameTrace_) throw std::runtime_error("Cannot open Vulkan frame trace");
+        if (!frameTrace_) throw std::runtime_error(std::string("Cannot open ") + clientName + " frame trace");
         frameTrace_ << "sim_seconds,interval_ms,scene_ms,terrain_ms,tiles_staged,imagery_staged,tiles_switched,pose_uploaded,shadow_drawn,base_upload_ms,base_shadow_updated,acquire_wait_ms,reanchor_ms,terrain_recentered,visible_tiles,detail_tiles,frame_slot_ms,image_acquire_ms,draw_encode_ms,present_submit_ms,terrain_draws,camera_altitude_m,earth_leaf_area,vessels_drawn,focus\n";
     }
     scene_.Open(window, frameTrace_.is_open(), samples);
@@ -300,8 +303,13 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
         }
         const auto startVertex = unsigned(ship.vertices.size());
         groups[firstGroup + i] = {startVertex, group->nVtx};
-        const auto pass = instrument && display->hud ? DrawPass::CockpitHud : surfacePass.value_or(material.diffuse[3] < 0.999f ? DrawPass::Translucent : DrawPass::Opaque);
-        ship.groups.push_back({unsigned(ship.indices.size()), group->nIdx, gpuTexture, material, pass, !instrument && !surfacePass && !(group->UsrFlag & 1)});
+        const auto pass = instrument ? (display->hud ? DrawPass::CockpitHud : DrawPass::CockpitMfd)
+            : surfacePass.value_or(material.diffuse[3] < 0.999f ? DrawPass::Translucent : DrawPass::Opaque);
+        ship.groups.push_back({unsigned(ship.indices.size()), group->nIdx, gpuTexture, material, pass,
+            !instrument && !surfacePass && !(group->UsrFlag & 1), group->UsrFlag});
+#ifdef ORBITER_DXVK_NATIVE
+        ship.groups.back().sourceMaterial = materialIndex;
+#endif
         for (unsigned j = 0; j < group->nVtx; ++j) {
             const auto& v = group->Vtx[j];
             ship.vertices.push_back({{v.x, v.y, v.z}, {v.nx, v.ny, v.nz}, {v.tu, v.tv}});
@@ -311,6 +319,11 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
             ship.indices.push_back(startVertex + group->Idx[j]);
         }
     }
+}
+
+void OrbiterScene::OpenWorld(std::filesystem::path archive)
+{
+    OpenWorld([&](const char* name) { return std::strcmp(name, "Earth") == 0 ? archive : std::filesystem::path{}; });
 }
 
 void OrbiterScene::OpenWorld(const SurfaceArchive& archive)
@@ -359,6 +372,7 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
         }
         if (!body.cloudsChecked) {
             body.cloudsChecked = true;
+#ifndef ORBITER_DXVK_NATIVE
             const auto file = body.archive.parent_path() / "Cloud.tree";
             if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
                 std::filesystem::is_regular_file(file)) {
@@ -366,10 +380,11 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                 const auto clouds = ReadCloudMap(file, maxLevel);
                 if (clouds.width) {
                     scene_.SetCloudMap(body.handle, clouds, file, maxLevel);
-                    SceneLog(std::string("Vulkan cloud map: ") + body.name + " " +
+                    SceneLog(std::string(clientName) + " cloud map: " + body.name + " " +
                         std::to_string(clouds.width) + "x" + std::to_string(clouds.height));
                 }
             }
+#endif
         }
         if (!body.tiles) {
             body.tiles = std::make_unique<RunwayTerrain>();
@@ -387,7 +402,8 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
         bases_.clear();
         terrain_ = local->tiles.get();
         LoadBaseList(local->handle);
-        SceneLog("Vulkan surface reference: " + local->name);
+        scene_.SetPlanet(local->archive, local->handle);
+        SceneLog(std::string(clientName) + " surface reference: " + local->name);
     }
 }
 
@@ -438,7 +454,7 @@ void OrbiterScene::LoadBase(const SurfaceBase& base, const SceneFrame& frame)
     char name[256]{};
     oapiGetObjectName(base.handle, name, sizeof(name) - 1);
     std::ostringstream message;
-    message << "Vulkan base " << name << ": " << geometry.tileCount << " surface tiles, "
+    message << clientName << " base " << name << ": " << geometry.tileCount << " surface tiles, "
             << geometry.surfaceCount << " ground meshes, " << geometry.buildingCount << " building meshes, "
             << mesh.groups.size() << " groups, " << textures.size() << " textures";
     SceneLog(message.str());
@@ -465,53 +481,207 @@ bool OrbiterScene::UpdateBases(const VECTOR3& eye)
     return uploaded;
 }
 
-void OrbiterScene::RefreshMeshes(const VESSEL& vessel, VesselVisual& visual, bool internal,
+MESHHANDLE OrbiterScene::DeviceMesh(VISHANDLE handle, unsigned index)
+{
+    for (auto& [body, visual] : vessels_) {
+        if (&visual != handle || !visual.registered) continue;
+        if (index >= visual.deviceTemplates.size()) return nullptr;
+        auto& instance = visual.instances[index];
+        if (!instance.mesh) {
+            auto* vessel = oapiGetVesselInterface(body);
+            if (!vessel) return nullptr;
+            const auto* customEnv = std::getenv("ORBITER_VULKAN_CUSTOM_DG_VC");
+            const bool wantCustomDg = customEnv && std::strcmp(customEnv, "1") == 0;
+            const std::string className(vessel->GetClassName());
+            auto* source = vessel->GetMeshTemplate(index);
+            if (wantCustomDg && index == 1 && (className == "DG-S" || className == "DeltaGlider") && source &&
+                oapiMeshGroupCount(source) == 133 && oapiMeshMaterialCount(source) == 29 &&
+                oapiMeshTextureCount(source) == 20) {
+                if (auto* enhanced = oapiLoadMesh("Vulkan\\DG\\deltaglider_vc")) {
+                    if (oapiMeshGroupCount(enhanced) == 135 && oapiMeshMaterialCount(enhanced) == 31 &&
+                        oapiMeshTextureCount(enhanced) == 21) {
+                        bool shared = true;
+                        for (unsigned slot = 1; slot <= oapiMeshTextureCount(source); ++slot) {
+                            auto* tex = oapiGetTextureHandle(source, slot);
+                            if (oapiGetTextureHandle(enhanced, slot) != tex) {
+                                if (tex && !Lookup(tex)) { shared = false; break; }
+                                Retain(tex);
+                                if (!oapiSetTexture(enhanced, slot, tex)) { Release(tex); shared = false; break; }
+                            }
+                        }
+                        if (shared) {
+                            instance.mesh.reset(enhanced);
+                            return instance.mesh.get();
+                        }
+                    }
+                    oapiDeleteMesh(enhanced);
+                }
+            }
+            instance.mesh.reset(vessel->CopyMeshFromTemplate(index));
+            // Preloaded copies share the template's texture handles. Each copy
+            // releases its own slots when replaced or destroyed.
+            if (instance.mesh && visual.deviceTemplates[index]) {
+                for (unsigned i = 1; i <= oapiMeshTextureCount(instance.mesh.get()); ++i)
+                    Retain(oapiGetTextureHandle(instance.mesh.get(), i));
+            }
+        }
+        return instance.mesh.get();
+    }
+    return nullptr;
+}
+
+bool OrbiterScene::SetMeshTexture(DEVMESHHANDLE handle, int index, SURFHANDLE surface)
+{
+    const auto* texture = Lookup(surface);
+    if (!handle || !texture || index < 1) return false;
+    for (auto& [body, visual] : vessels_) {
+        for (auto& [slot, instance] : visual.instances) {
+            auto mesh = instance.mesh.get();
+            if (mesh != handle) continue;
+            if (unsigned(index) > oapiMeshTextureCount(mesh)) return false;
+            if (oapiGetTextureHandle(mesh, index) != surface) {
+                Retain(surface);
+                if (!oapiSetTexture(mesh, index, surface)) {
+                    Release(surface);
+                    return false;
+                }
+                if (slot < visual.meshSlots.size() && visual.meshSlots[slot]) visual.meshChanged = true;
+            }
+            instance.paintedRevisions.try_emplace(index, texture->revision);
+            return true;
+        }
+    }
+    return false;
+}
+
+int OrbiterScene::ReadMeshGroup(DEVMESHHANDLE handle, unsigned group, GROUPREQUESTSPEC* request) const
+{
+    const MESHGROUP* g = nullptr;
+    for (const auto& [body, visual] : vessels_) {
+        for (const auto& [slot, instance] : visual.instances) {
+            if (instance.mesh.get() == handle && handle)
+                g = oapiMeshGroup(instance.mesh.get(), group);
+        }
+    }
+    if (!g || !request) return 1;
+    int status = 0;
+    const auto copy = [&](auto* dest, auto& count, const auto* permutation, const auto* source, unsigned available) {
+        if (!dest) return;
+        if (!permutation) { count = std::min<unsigned>(count, available); std::copy_n(source, count, dest); return; }
+        for (unsigned j = 0; j < count; ++j) {
+            if (permutation[j] < available) dest[j] = source[permutation[j]];
+            else { dest[j] = {}; status = 1; }
+        }
+    };
+    copy(request->Vtx, request->nVtx, request->VtxPerm, g->Vtx, g->nVtx);
+    copy(request->Idx, request->nIdx, request->IdxPerm, g->Idx, g->nIdx);
+    request->MtrlIdx = g->MtrlIdx;
+    request->TexIdx = g->TexIdx;
+    return status;
+}
+
+int OrbiterScene::SetMeshMaterial(DEVMESHHANDLE handle, int index, const MATERIAL* material)
+{
+    if (!handle || index < 0 || !material) return -1;
+    for (auto& [body, visual] : vessels_) {
+        for (auto& [slot, instance] : visual.instances) {
+            if (instance.mesh.get() != handle) continue;
+            if (unsigned(index) >= oapiMeshMaterialCount(instance.mesh.get())) return -1;
+            auto* target = oapiMeshMaterial(instance.mesh.get(), index);
+            if (!target) return -1;
+            if (std::memcmp(target, material, sizeof(*target))) {
+                *target = *material;
+                visual.meshChanged = true;
+            }
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int OrbiterScene::EditMeshGroup(DEVMESHHANDLE handle, int index, GROUPEDITSPEC* edit)
+{
+    if (!handle || !edit || index < 0) return -1;
+    for (auto& [body, visual] : vessels_) {
+        for (auto& [slot, instance] : visual.instances) {
+            if (instance.mesh.get() != handle) continue;
+            auto* group = oapiMeshGroup(instance.mesh.get(), index);
+            if (!group) return -1;
+            const auto oldFlags = group->UsrFlag;
+            const int result = oapiEditMeshGroup(instance.mesh.get(), index, edit);
+            if (result == 0 && slot < visual.meshSlots.size() && visual.meshSlots[slot]) {
+                if (edit->flags & GRPEDIT_VTXMOD) visual.pose.SetGroup(slot, index, *group);
+                if (oldFlags != group->UsrFlag) visual.meshChanged = true;
+            }
+            return result;
+        }
+    }
+    return -1;
+}
+
+void OrbiterScene::RefreshMeshes(const VESSEL& vessel, VesselVisual& visual, bool pilotSeat,
     const std::vector<CockpitDisplay>& displays)
 {
     const auto count = vessel.GetMeshCount();
-    const bool pilotSeat = internal && vessel.GetHandle() == pilot_;
-    bool rebuild = visual.meshSlots.size() != count || visual.displays != displays || visual.pilotSeat != pilotSeat;
-    visual.pilotSeat = pilotSeat;
+    bool rebuild = visual.meshSlots.size() != count;
     visual.meshSlots.resize(count);
+    bool templatesChanged = visual.deviceTemplates.size() != count;
+    visual.deviceTemplates.resize(count);
+    rebuild |= visual.pilotSeat != pilotSeat || visual.displays != displays;
+    visual.pilotSeat = pilotSeat;
+    visual.displays = displays;
     for (unsigned index = 0; index < count; ++index) {
         std::optional<MESHHANDLE> current;
-        const auto visibleMask = internal ? MESHVIS_COCKPIT | MESHVIS_VC : MESHVIS_EXTERNAL;
-        if (vessel.GetMeshVisibilityMode(index) & (visibleMask | (pilotSeat ? MESHVIS_EXTERNAL : 0)))
-            current = vessel.GetMeshTemplate(index);
-        if (pilotSeat && current && index < pilotMeshes_.size() && pilotMeshes_[index].mesh) {
-            auto& device = pilotMeshes_[index];
-            current = device.mesh;
-            rebuild |= device.rebuild;
-            device.rebuild = false;
-            for (unsigned group : device.changed) {
-                if (auto* data = oapiMeshGroup(device.mesh,group)) visual.pose.SetGroup(index,group,*data);
-            }
-            device.changed.clear();
-        }
+        // Vessel visual callbacks can edit both exterior and cockpit meshes.
+        const auto mesh = vessel.GetMeshTemplate(index);
+        templatesChanged |= visual.deviceTemplates[index] != mesh;
+        visual.deviceTemplates[index] = mesh;
+        // Keep exterior casters for the pilot's ground silhouette without displaying their hull.
+        const auto visible = MESHVIS_EXTERNAL | (pilotSeat ? MESHVIS_COCKPIT | MESHVIS_VC : 0);
+        if (vessel.GetMeshVisibilityMode(index) & visible) current = mesh;
         rebuild |= current != visual.meshSlots[index];
         visual.meshSlots[index] = current;
+    }
+    rebuild |= templatesChanged;
+    if (templatesChanged && visual.registered) {
+        if (registerVisual_) registerVisual_(vessel.GetHandle(), nullptr);
+        visual.registered = false;
+        visual.instances.clear();
+    }
+    if (!visual.registered) {
+        visual.registered = true;
+        if (registerVisual_) registerVisual_(vessel.GetHandle(), &visual);
+    }
+    rebuild |= visual.meshChanged;
+    visual.meshChanged = false;
+    for (auto& [slot, instance] : visual.instances) {
+        if (!visual.meshSlots[slot]) continue;
+        for (auto& [index, revision] : instance.paintedRevisions) {
+            const auto* texture = Lookup(oapiGetTextureHandle(instance.mesh.get(), index));
+            if (texture && texture->revision != revision) {
+                revision = texture->revision;
+                rebuild = true;
+            }
+        }
     }
     // A cockpit texture atlas may become writable after its original compressed
     // upload. Rebuild once on its first edit to obtain a writable RGBA mip chain.
     if (!rebuild && pilotSeat) {
-        for (const auto& [surface, slot] : visual.displaySlots) {
-            const auto* image=Lookup(surface);
-            if (image && image->revision && !visual.revisions[slot]) rebuild=true;
+        for (const auto& [handle, state] : visual.cockpitTextures) {
+            const auto* image = Lookup(handle);
+            if (image && image->revision && !state.second) rebuild = true;
         }
     }
     if (!rebuild) {
-        for (const auto& [surface, slot] : visual.displaySlots) {
-            const auto* image = Lookup(surface);
-            if (image && image->revision != visual.revisions[slot]) {
-                scene_.UpdateDisplay(vessel.GetHandle(), slot, *image);
-                visual.revisions[slot] = image->revision;
+        for (auto& [handle, state] : visual.cockpitTextures) {
+            const auto* image = Lookup(handle);
+            if (image && image->revision != state.second) {
+                scene_.UpdateCockpitTexture(vessel.GetHandle(), state.first, *image);
+                state.second = image->revision;
             }
         }
         return;
     }
-    visual.displays = displays;
-    visual.displaySlots.clear();
-    visual.revisions.clear();
     SceneMesh ship;
     std::map<SURFHANDLE, unsigned> textureSlots;
     std::vector<VertexRange> groups;
@@ -519,10 +689,17 @@ void OrbiterScene::RefreshMeshes(const VESSEL& vessel, VesselVisual& visual, boo
     // Keep on-demand copies (and their texture handles) alive through GPU upload.
     using OwnedMesh = std::unique_ptr<std::remove_pointer_t<MESHHANDLE>, decltype(&oapiDeleteMesh)>;
     std::vector<OwnedMesh> copies;
+#ifdef ORBITER_DXVK_NATIVE
+    const auto materials = VesselMaterials::Load(production::GetNativeRenderContext().configurationFiles,
+                                                vessel.GetClassName());
+#endif
     unsigned exteriorCount = 0;
     for (unsigned index = 0; index < meshes.size(); ++index) {
         if (!visual.meshSlots[index]) continue;
         auto mesh = *visual.meshSlots[index];
+        const auto instance = visual.instances.find(index);
+        if (instance != visual.instances.end() && instance->second.mesh)
+            mesh = instance->second.mesh.get();
         if (!mesh) {
             mesh = vessel.CopyMeshFromTemplate(index);
             if (!mesh) continue;
@@ -530,176 +707,48 @@ void OrbiterScene::RefreshMeshes(const VESSEL& vessel, VesselVisual& visual, boo
         }
         auto& slot = meshes[index];
         slot.first = groups.size();
+        const auto firstGroup = ship.groups.size();
         const std::string className(vessel.GetClassName());
         const bool dgCockpit = pilotSeat && index == 1 && (className == "DG-S" || className == "DeltaGlider")
             && (oapiMeshGroupCount(mesh) == 133 || (oapiMeshGroupCount(mesh) == 135
                 && oapiMeshMaterialCount(mesh) == 31 && oapiMeshTextureCount(mesh) == 21));
-        const auto firstGroup = ship.groups.size();
         AppendMesh(mesh, ship, groups, textureSlots, {}, nullptr, index, displays, dgCockpit);
-        if (pilotSeat && !(vessel.GetMeshVisibilityMode(index) & MESHVIS_EXTERNAL)) {
-            // The exterior mesh supplies the vessel's ground silhouette.
-            for (auto j = firstGroup; j < ship.groups.size(); ++j) ship.groups[j].castsShadow = false;
-        } else if (pilotSeat && !(vessel.GetMeshVisibilityMode(index) & (MESHVIS_COCKPIT | MESHVIS_VC))) {
-            // Keep the exterior silhouette in the shadow map from the pilot's seat.
-            for (auto j=firstGroup; j<ship.groups.size(); ++j) {
-                auto& group=ship.groups[j];
-                group.castsShadow &= group.pass == DrawPass::Opaque;
-                group.pass=DrawPass::ShadowOnly;
+#ifdef ORBITER_DXVK_NATIVE
+        materials.Apply(oapiGetMeshFilename(mesh), oapiMeshMaterialCount(mesh), ship.groups, firstGroup);
+#endif
+        if (pilotSeat) {
+            const auto mask = vessel.GetMeshVisibilityMode(index);
+            for (auto j = firstGroup; j < ship.groups.size(); ++j) {
+                auto& group = ship.groups[j];
+                if (!(mask & MESHVIS_EXTERNAL)) group.castsShadow = false;
+                if (!(mask & (MESHVIS_COCKPIT | MESHVIS_VC))) group.pass = DrawPass::ShadowOnly;
             }
         }
         slot.count = groups.size() - slot.first;
         ++exteriorCount;
     }
-    if (internal) {
-        visual.displaySlots=textureSlots;
-        for (const auto& [surface,slot] : textureSlots)
-            visual.revisions[slot]=ship.textures[slot]->revision;
+    visual.cockpitTextures.clear();
+    if (pilotSeat) {
+        for (const auto& [handle, slot] : textureSlots)
+            visual.cockpitTextures[handle] = {slot, ship.textures[slot]->revision};
     }
     visual.shadowTime.reset();
     scene_.SetShip(vessel.GetHandle(), ship);
     visual.pose.Reset(std::move(ship.vertices), std::move(groups), std::move(meshes));
     std::ostringstream message;
-    message << (internal ? "Vulkan cockpit: " : "Vulkan exterior: ") << vessel.GetName() << " (" << vessel.GetClassName() << "), "
+    message << clientName << (pilotSeat ? " virtual cockpit: " : " exterior: ") << vessel.GetName() << " (" << vessel.GetClassName() << "), "
             << exteriorCount << " meshes, " << ship.groups.size() << " groups, "
             << textureSlots.size() << " textures";
     SceneLog(message.str());
 }
 
-void OrbiterScene::SetPilot(OBJHANDLE handle)
-{
-    if (pilot_ == handle) return;
-    if (pilot_) {
-        registerPilot_(pilot_,nullptr);
-        pilot_ = nullptr;
-        for (auto& slot : pilotMeshes_) {
-            if (slot.mesh) oapiDeleteMesh(slot.mesh);
-            slot = {};
-        }
-    }
-    if (!handle) return;
-    auto* vessel = oapiGetVesselInterface(handle);
-    const std::string name(vessel->GetClassName());
-    if ((name!="DG-S" && name!="DeltaGlider") || vessel->GetMeshCount()!=2) return;
-    pilot_ = handle;
-    for (unsigned i = 0; i < pilotMeshes_.size(); ++i) {
-        auto* source = vessel->GetMeshTemplate(i);
-        if (i == 1 && source && oapiMeshGroupCount(source) == 133 &&
-            oapiMeshMaterialCount(source) == 29 && oapiMeshTextureCount(source) == 20) {
-            // Load the optional Vulkan model as a private instance. Other
-            // renderers and callbacks that use the stock template retain it.
-            auto* enhanced = oapiLoadMesh("Vulkan\\DG\\deltaglider_vc");
-            if (enhanced && oapiMeshGroupCount(enhanced) == 135 &&
-                oapiMeshMaterialCount(enhanced) == 31 && oapiMeshTextureCount(enhanced) == 21) {
-                // DG instruments paint the template's stock surfaces. Keep precisely
-                // those handles in the private mesh and retain its new art in slot 21.
-                bool shared = true;
-                for (unsigned slot = 1; slot <= oapiMeshTextureCount(source); ++slot) {
-                    if (!ReplaceTextureSlot(enhanced, slot, oapiGetTextureHandle(source, slot))) {
-                        shared = false;
-                        break;
-                    }
-                }
-                if (shared) {
-                    pilotMeshes_[i].mesh = enhanced;
-                    SceneLog("Vulkan DeltaGlider: detailed flight deck");
-                    continue;
-                }
-            }
-            if (enhanced) oapiDeleteMesh(enhanced);
-        }
-        auto mesh = pilotMeshes_[i].mesh = vessel->CopyMeshFromTemplate(i);
-        if (mesh && vessel->GetMeshTemplate(i)) {
-            // Orbiter copies the template's surface handles by value. Deleting
-            // the instance releases each one, so acquire its own references.
-            for (unsigned slot = 1; slot <= oapiMeshTextureCount(mesh); ++slot)
-                Retain(oapiGetTextureHandle(mesh, slot));
-        }
-    }
-    // VisualCreated and the initial VC redraw immediately request these handles.
-    registerPilot_(pilot_,this);
-}
-
-MESHHANDLE OrbiterScene::DeviceMesh(VISHANDLE visual,unsigned i)
-{
-    if (!pilot_ || visual!=this || i>=pilotMeshes_.size() || !pilotMeshes_[i].mesh) return nullptr;
-    return reinterpret_cast<MESHHANDLE>(&pilotMeshes_[i]);
-}
-
-OrbiterScene::PilotMesh* OrbiterScene::FindDevice(DEVMESHHANDLE device)
-{
-    for (auto& slot : pilotMeshes_)
-        if (slot.mesh && reinterpret_cast<DEVMESHHANDLE>(&slot)==device) return &slot;
-    return nullptr;
-}
-
-int OrbiterScene::ReadGroup(DEVMESHHANDLE device, unsigned i, GROUPREQUESTSPEC* request)
-{
-    const auto* slot = FindDevice(device);
-    auto* g = slot ? oapiMeshGroup(slot->mesh,i) : nullptr;
-    if (!g || !request) return 1;
-    int status=0;
-    const auto copy=[&](auto* dest,auto& count,const auto* permutation,const auto* source,unsigned available) {
-        if (!dest) return;
-        if (!permutation) { count=std::min<unsigned>(count,available); std::copy_n(source,count,dest); return; }
-        for (unsigned j=0;j<count;++j) {
-            if (permutation[j]<available) dest[j]=source[permutation[j]];
-            else { dest[j]={}; status=1; }
-        }
-    };
-    copy(request->Vtx,request->nVtx,request->VtxPerm,g->Vtx,g->nVtx);
-    copy(request->Idx,request->nIdx,request->IdxPerm,g->Idx,g->nIdx);
-    request->MtrlIdx=g->MtrlIdx; request->TexIdx=g->TexIdx;
-    return status;
-}
-
-int OrbiterScene::EditGroup(DEVMESHHANDLE device,unsigned i,GROUPEDITSPEC* edit)
-{
-    auto* slot=FindDevice(device);
-    auto* g=slot ? oapiMeshGroup(slot->mesh,i) : nullptr;
-    if (!g || !edit) return 1;
-    const auto flags=g->UsrFlag;
-    const int status=oapiEditMeshGroup(slot->mesh,i,edit);
-    if (!status) {
-        slot->rebuild |= flags!=g->UsrFlag;
-        if (edit->flags & GRPEDIT_VTXMOD) slot->changed.insert(i);
-    }
-    return status;
-}
-
-int OrbiterScene::SetMaterial(DEVMESHHANDLE device,unsigned index,const MATERIAL* material)
-{
-    auto* slot=FindDevice(device);
-    if (!slot || !material || index>=oapiMeshMaterialCount(slot->mesh)) return 1;
-    auto* dest=oapiMeshMaterial(slot->mesh,index);
-    if (std::memcmp(dest,material,sizeof(*dest))) { *dest=*material; slot->rebuild=true; }
-    return 0;
-}
-
-bool OrbiterScene::SetTexture(DEVMESHHANDLE device,unsigned index,SURFHANDLE texture)
-{
-    auto* slot=FindDevice(device);
-    if (!slot || !index || index>oapiMeshTextureCount(slot->mesh)) return false;
-    if (oapiGetTextureHandle(slot->mesh,index)==texture) return true;
-    if (!ReplaceTextureSlot(slot->mesh, index, texture)) return false;
-    slot->rebuild = true;
-    return true;
-}
-
-bool OrbiterScene::ReplaceTextureSlot(MESHHANDLE mesh, unsigned index, SURFHANDLE texture)
-{
-    if (oapiGetTextureHandle(mesh, index) == texture) return true;
-    if (texture && !Lookup(texture)) return false;
-    // oapiSetTexture releases the previous surface. The mesh owns a reference
-    // to its replacement until another replacement or mesh destruction.
-    Retain(texture);
-    if (oapiSetTexture(mesh, index, texture)) return true;
-    Release(texture);
-    return false;
-}
-
 void OrbiterScene::RemoveVessel(OBJHANDLE handle) noexcept
 {
-    if (handle == pilot_) SetPilot(nullptr);
+    const auto visual = vessels_.find(handle);
+    if (visual != vessels_.end() && visual->second.registered && registerVisual_) {
+        visual->second.registered = false;
+        registerVisual_(handle, nullptr);
+    }
     scene_.RemoveShip(handle);
     vessels_.erase(handle);
     if (focus_ == handle) focus_ = nullptr;
@@ -707,10 +756,15 @@ void OrbiterScene::RemoveVessel(OBJHANDLE handle) noexcept
 
 void OrbiterScene::CloseWorld() noexcept
 {
-    SetPilot(nullptr);
     focus_ = nullptr;
     worldOpen_ = false;
     bases_.clear();
+    for (auto& [body, visual] : vessels_) {
+        if (visual.registered && registerVisual_) {
+            visual.registered = false;
+            registerVisual_(body, nullptr);
+        }
+    }
     vessels_.clear();
     draws_.clear();
     lastCapture_ = -1;
@@ -774,6 +828,7 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
                 // frames moving and retain their bind pose for the next view.
                 auto& visual = it->second;
                 if (!visual.meshSlots.empty()) {
+                    if (visual.registered && registerVisual_) registerVisual_(handle, nullptr);
                     scene_.RemoveShip(handle);
                     auto pose = std::move(visual.pose);
                     pose.Reset({}, {}, {});
@@ -787,9 +842,9 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         }
         auto& visual = vessels_[handle];
         visual.retained = true;
-        const bool pilotView = handle == pilot_ && oapiCameraInternal();
+        const bool pilotSeat = handle == focus_ && oapiCameraInternal() && oapiCockpitMode() == COCKPIT_VIRTUAL;
         static const std::vector<CockpitDisplay> noDisplays;
-        RefreshMeshes(*vessel, visual, pilotView, pilotView ? displays : noDisplays);
+        RefreshMeshes(*vessel, visual, pilotSeat, pilotSeat ? displays : noDisplays);
         const bool changed = visual.pose.Update(*vessel) || visual.poseUploadPending;
         visual.poseUploadPending = false;
         if (visual.pose.Vertices().empty()) continue;
@@ -809,7 +864,7 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         update.shadowDrawn |= !visual.shadow.empty();
         // Sphere against the four side planes and the eye. Orbiter's clip radius
         // includes parts extending beyond the nominal size, such as solar panels.
-        if ((handle != focus_ || !oapiCameraInternal() || pilotView) && eye.z + radius > 0 &&
+        if ((pilotSeat || handle != focus_ || !oapiCameraInternal()) && eye.z + radius > 0 &&
             std::abs(eye.x * view.horizontal) <= eye.z + radius * std::hypot(1.0, view.horizontal) &&
             std::abs(eye.y * view.vertical) <= eye.z + radius * std::hypot(1.0, view.vertical)) {
             draws_.push_back({handle, MakeUniform(frame, camera, sun, view.horizontal, view.vertical)});
@@ -822,7 +877,7 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
             if (liftoff) visual.awaitingLiftoff = false;
             if (terrainRecentered || liftoff) {
                 std::ostringstream sample;
-                sample << "Vulkan flight " << (liftoff ? "liftoff" : "terrain") << ": t=" << simTime
+                sample << clientName << " flight " << (liftoff ? "liftoff" : "terrain") << ": t=" << simTime
                        << " AGL=" << altitude << " airspeed=" << vessel->GetAirspeed();
                 if (!visual.shadow.empty()) {
                     const auto* shadow = visual.shadow.front().position;
@@ -834,8 +889,8 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
     }
     for (auto it = vessels_.begin(); it != vessels_.end();) {
         if (it->second.retained) { ++it; continue; }
-        scene_.RemoveShip(it->first);
-        it = vessels_.erase(it);
+        const auto handle = it++->first;
+        RemoveVessel(handle);
     }
     // Back-to-front vessel order for the translucent pass. Opaque geometry
     // from every vessel populates the shared depth buffer first.
@@ -851,10 +906,9 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
     if (!worldOpen_) return scene_.Present({}, {}, {});
     const auto start = SDL_GetTicksNS();
     const auto focus = oapiGetFocusObject();
-    SetPilot(oapiCameraInternal() && oapiCockpitMode() == COCKPIT_VIRTUAL ? focus : nullptr);
     if (focus != focus_) {
         focus_ = focus;
-        if (focus) SceneLog(std::string("Vulkan focus: ") + oapiGetVesselInterface(focus)->GetName());
+        if (focus) SceneLog(std::string(clientName) + " focus: " + oapiGetVesselInterface(focus)->GetName());
     }
     const auto simTime = oapiGetSimTime();
     SceneFrame camera;
@@ -930,7 +984,7 @@ void OrbiterScene::Close() noexcept
 
 std::string OrbiterScene::FlightTitle() const
 {
-    const auto name = "Orbiter [Vulkan]";
+    const auto name = windowTitle;
     if (!focus_) return name;
     auto* vessel = oapiGetVesselInterface(focus_);
     std::ostringstream title;
