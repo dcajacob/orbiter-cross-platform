@@ -26,7 +26,7 @@ def pixels(rgb):
 
 
 def green_pixels(rgb):
-    return sum(g > r + 25 and g > b + 15 for r, g, b in pixels(rgb))
+    return sum(g > r + 55 and g > b + 55 for r, g, b in pixels(rgb))
 
 
 def hud_modes(folder):
