@@ -43,6 +43,7 @@
 #include <fstream>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -434,6 +435,14 @@ void OGLClient::clbkDestroyRenderWindow(bool)
 bool RendererResolveFilePath(const std::string& input,std::string& resolved)
 {
     std::string name=input;for(char& c:name)if(c=='\\')c='/';
+    if(name.rfind("Modules/OGLClient/",0)==0) {
+        Dl_info info{};
+        if(dladdr(reinterpret_cast<const void*>(&RendererResolveFilePath),&info) && info.dli_fname) {
+            const auto moduleRoot=std::filesystem::path(info.dli_fname).parent_path().parent_path().parent_path();
+            const auto candidate=moduleRoot/name;
+            if(std::filesystem::exists(candidate)) {resolved=candidate.string();return true;}
+        }
+    }
     const auto& context=GetNativeRenderContext();
     for(const auto* root:{context.programFiles,context.highTextures,context.textures,context.planetTextures}) {
         if(!root) continue;

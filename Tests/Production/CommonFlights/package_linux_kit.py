@@ -43,6 +43,8 @@ def main():
         shutil.copy2(engine / filename, stage / filename)
     for dirname in ("NativeModules", "native-sdk"):
         shutil.copytree(engine / dirname, stage / dirname)
+    if (engine / "Modules/OGLClient").is_dir():
+        shutil.copytree(engine / "Modules/OGLClient", stage / "Modules/OGLClient")
     sdl = args.cache / "d3d9-dxvk/native-deps/usr"
     dxvk = args.cache / "nassp9-apollo7/remaining-missions/wine-baseline/dxvk/usr/lib"
     (stage / "lib").mkdir()

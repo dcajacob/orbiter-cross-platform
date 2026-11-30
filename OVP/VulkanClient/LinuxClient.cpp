@@ -471,7 +471,7 @@ public:
     { clbkRender2DPanel(surfaces, mesh, tx, 1.0f, additive); }
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, float alpha, bool additive) override
     {
-        if (!surfaces || !mesh) return;
+        if (!mesh) return;
         static const MATRIX3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
         scene_.Panel(surfaces, mesh, tx ? *tx : identity, alpha, additive, RenderCockpitMfd);
     }

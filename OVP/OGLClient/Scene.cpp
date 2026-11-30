@@ -325,6 +325,15 @@ void Scene::Update ()
 			const auto vessel = oapiGetVesselByIndex(i);
 			if (ApparentRadiusPixels(vessel) > 2.0) CheckVisual(vessel);
 		}
+		const int total = oapiGetObjectCount();
+		for (int i = 0; i < total; ++i) {
+			const auto obj = oapiGetObjectByIndex(i);
+			const int type = oapiGetObjectType(obj);
+			if (type == OBJTP_PLANET || type == OBJTP_STAR) {
+				if (type == OBJTP_STAR || obj == oapiCameraProxyGbody() || ApparentRadiusPixels(obj) > 2.0)
+					CheckVisual(obj);
+			}
+		}
 	}
 	// Creation notifications precede engine PostCreation/finalization. Register
 	// immediately, then refresh visibility with the finalized body/current camera.
