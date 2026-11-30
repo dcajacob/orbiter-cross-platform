@@ -29,7 +29,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CommunityShaders.h"
 set_source_files_properties(Bc1Mip.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>")
 add_library(D3D9Client MODULE ../../../Src/Orbiter/Production/FlightEffects.cpp "${shared}/SketchpadFont.cpp" Device.cpp OrbitalDepth.cpp CloudLayer.cpp MeshMipmaps.cpp Bc1Mip.cpp "${CMAKE_CURRENT_BINARY_DIR}/CommunityShaders.h" "${shared}/CockpitSketchpad.cpp"
-    "${shared}/PanelGeometry.cpp" "${shared}/TextureData.cpp" "${shared}/OrbiterScene.cpp"
+    "${shared}/LegacyBodies.cpp" "${shared}/NativeInstrumentTarget.cpp" "${shared}/PanelGeometry.cpp" "${shared}/TextureData.cpp" "${shared}/OrbiterScene.cpp"
     "${shared}/RunwayTerrain.cpp" "${shared}/VesselPose.cpp" "${shared}/LinuxClient.cpp")
 file(STRINGS "${ORBITER_ENGINE_BUILD}/native-sdk/OrbiterNativeBuild.h" native_cockpit
     REGEX "^#define ORBITER_BUILD_NATIVE_COCKPIT 1$")
@@ -49,7 +49,7 @@ target_compile_definitions(D3D9Client PRIVATE ORBITER_DXVK_NATIVE ORBITER_PRODUC
 target_include_directories(D3D9Client PRIVATE "${shared}" "${CMAKE_CURRENT_BINARY_DIR}"
     "../../../Orbitersdk/include" "../../../Src/Orbiter" "${ORBITER_ENGINE_BUILD}/native-sdk")
 set_source_files_properties(Device.cpp OrbitalDepth.cpp PROPERTIES INCLUDE_DIRECTORIES "${DXVK_HEADERS}")
-target_link_libraries(D3D9Client PRIVATE Freetype::Freetype Fontconfig::Fontconfig SDL3::SDL3 Threads::Threads "${DXVK_D3D9}"
+target_link_libraries(D3D9Client PRIVATE Freetype::Freetype Fontconfig::Fontconfig SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS} "${DXVK_D3D9}"
     "${ORBITER_ENGINE_BUILD}/liborbiter_production_vessels.so"
     "${ORBITER_ENGINE_BUILD}/liborbiter_production_boundary.so")
 target_link_options(D3D9Client PRIVATE -Wl,--no-undefined)

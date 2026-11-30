@@ -96,6 +96,8 @@ struct BodyView {
     std::array<float,4> cloudWindow{};
     double cloudAltitude = 0, cloudRotation = 0, cloudShadow = 0;
     orbiter::graphics::OrbitalAppearance orbital;
+    std::array<float,4> atmScatter{}; // rgb extinction per km, w = topKm
+    std::array<float,4> atmColor{};   // rgb color0, w = scaleHeightKm
     SceneFrame camera, ground;
     VECTOR3 sun{};
     double radius = 1.0, altitude = 0.0, horizontal = 1.0, vertical = 1.0;

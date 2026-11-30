@@ -25,6 +25,11 @@ constexpr double pi = 3.14159265358979323846;
 constexpr int rootLevel = 4;
 constexpr int detailLevel = 19;
 
+VECTOR3 Cross(const VECTOR3& a, const VECTOR3& b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
 int Rows(int level) { return 1 << (level - 4); }
 double TileAngle(int level) { return pi / Rows(level); }
 int WrapColumn(int level, int column)
@@ -57,9 +62,9 @@ VECTOR3 Radial(double lng, double lat)
 // Find the nearest point of the spherical latitude/longitude rectangle to the
 // eye. This also works at the date line, poles and for the two hemisphere roots.
 double ProjectedSize(const TileKey& key, double lng, double lat, double altitude, double radius,
-    double focal, double horizonCosine)
+    double focal, double horizonCosine, int maxLevel)
 {
-    if (key.level == detailLevel) return 0;
+    if (key.level >= maxLevel) return 0;
     const double angle = TileAngle(key.level);
     const double mid = -pi + (key.column + 0.5) * angle;
     const double dlng = std::max(0.0, std::abs(std::remainder(lng - mid, 2 * pi)) - angle * 0.5);
@@ -208,6 +213,13 @@ void RunwayTerrain::Open(OBJHANDLE body, const std::string& name, const std::fil
     loader_ = std::make_unique<Loader>(filename_, imagery_);
     elevationCache_ = InitTileCache(48);
     Reanchor(origin);
+    const auto* maxLevPtr = static_cast<const oapi::UInt32*>(oapiGetObjectParam(body_, OBJPRM_PLANET_SURFACEMAXLEVEL));
+    maxLevel_ = maxLevPtr ? std::clamp(int(*maxLevPtr), rootLevel, detailLevel) : detailLevel;
+    const auto* maxElevPtr = static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_MAXELEVATION));
+    const auto* excessPtr = static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_HORIZONEXCESS));
+    const double bodyMaxElev = maxElevPtr ? *maxElevPtr : 0.0;
+    const double horizonExcess = excessPtr ? *excessPtr : 0.002;
+    maxElevation_ = std::max(9000.0, std::max(bodyMaxElev, radius_ * std::max(0.0015, horizonExcess)));
 }
 
 void RunwayTerrain::Reanchor(const VECTOR3& origin)
@@ -263,7 +275,7 @@ void RunwayTerrain::CollectVisible(const TileKey& key, std::set<TileKey>& select
 {
     const auto children = Children(key);
     const auto ready = [this](const TileKey& child) { return tiles_.count(child) != 0; };
-    if (key.level == detailLevel || !wanted_.count(children.front()) ||
+    if (key.level >= maxLevel_ || !wanted_.count(children.front()) ||
         !std::all_of(children.begin(), children.end(), ready)) {
         selected.insert(key);
         return;
@@ -281,7 +293,7 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
     const double focal = height * 0.5 * view.vertical;
     // Quantize motion only for selection. Rendering always uses the exact eye.
     const int tracking = std::clamp(int(std::ceil(std::log2(radius_ * pi * focal /
-        (std::max(100.0, altitude) * 510.0)))) + rootLevel + 3, rootLevel, detailLevel);
+        (std::max(100.0, altitude) * 510.0)))) + rootLevel + 3, rootLevel, maxLevel_);
     const auto center = At(tracking, longitude, latitude);
     TerrainUpdate result;
     result.recentered = !(center == requested_) || selectedAltitude_ < 0 ||
@@ -299,12 +311,12 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
         // particularly near a pole where all longitude wedges meet.
         constexpr size_t maxDesiredTiles = 1024;
         const double horizon = std::acos(radius_ / (radius_ + altitude))
-                             + std::acos(radius_ / (radius_ + 9000.0));
+                             + std::acos(radius_ / (radius_ + maxElevation_));
         const double horizonCosine = std::cos(horizon);
         std::priority_queue<std::pair<double, TileKey>> candidates;
         const auto consider = [&](const TileKey& key) {
             wanted_.insert(key);
-            const double pixels = ProjectedSize(key, longitude, latitude, altitude, radius_, focal, horizonCosine);
+            const double pixels = ProjectedSize(key, longitude, latitude, altitude, radius_, focal, horizonCosine, maxLevel_);
             if (pixels > 510.0) candidates.emplace(pixels, key);
         };
         for (const auto& key : roots_) consider(key);
@@ -385,11 +397,11 @@ RunwayTerrain::Job RunwayTerrain::StartTile(const TileKey& key) const
     const auto angle = TileAngle(key.level);
     const double west = -pi + key.column * angle;
     const double north = pi / 2 - key.row * angle;
-    Job job{key, {}, {}, west, north, angle, radius_};
+    Job job{key, {}, {}, west, north, angle, radius_, maxLevel_};
     auto& tile = job.tile;
     tile.key = key;
     tile.origin = Scale(Radial(west + angle * 0.5, north - angle * 0.5), radius_);
-    tile.divisions = key.level <= 6 || key.level == detailLevel ? 64 : 16;
+    tile.divisions = key.level <= 6 || key.level == maxLevel_ ? 64 : 16;
     const auto stride = tile.divisions + 1;
     if (key.level <= 8) job.elevations.assign(stride * stride, 0.0);
     else job.elevations.reserve(stride * stride);
@@ -402,7 +414,7 @@ void RunwayTerrain::SampleRow(Job& job)
     const int row = int(job.elevations.size()) / (steps + 1);
     if (row > steps) return;
     const double lat = job.north - double(row) / steps * job.angle;
-    const int level = job.key.level == detailLevel ? 0 : job.key.level + 3;
+    const int level = job.key.level == job.maxLevel ? 0 : job.key.level + 3;
     for (int column = 0; column <= steps; ++column) {
         const double lng = std::remainder(job.west + double(column) / steps * job.angle, 2 * pi);
         job.elevations.push_back(oapiSurfaceElevationEx(body_, lng, lat, level, elevationCache_));
@@ -431,6 +443,7 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
     const auto stride = steps + 1;
     mesh.vertices.reserve(stride * stride + 4 * stride);
     mesh.indices.reserve(6 * steps * (steps + 4));
+    std::vector<VECTOR3> ups(std::size_t(stride) * stride);
 
     for (int row = 0; row <= steps; ++row) {
         const auto v = double(row) / steps;
@@ -441,10 +454,38 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
             const auto lng = std::remainder(job.west + u * job.angle, 2 * pi);
             const auto elevation = job.elevations[row * stride + column];
             const VECTOR3 up{clat * std::cos(lng), slat, clat * std::sin(lng)};
+            ups[std::size_t(row) * stride + column] = up;
             const auto pos = Subtract(Scale(up, job.radius + elevation), tile.origin);
             if (key.level >= 9) tile.points.push_back({float(pos.x), float(pos.y), float(pos.z)});
             mesh.vertices.push_back({{float(pos.x), float(pos.y), float(pos.z)}, {float(up.x), float(up.y), float(up.z)},
                 {texture.u + texture.scale * float(u), texture.v + texture.scale * float(v)}});
+        }
+    }
+    if (key.level >= 9) {
+        const auto at = [&](int r, int c) -> VECTOR3 {
+            const auto& p = mesh.vertices[std::size_t(r) * stride + c].position;
+            return {p[0], p[1], p[2]};
+        };
+        for (int row = 0; row <= steps; ++row) {
+            const int r0 = std::max(0, row - 1);
+            const int r1 = std::min(steps, row + 1);
+            for (int col = 0; col <= steps; ++col) {
+                const int c0 = std::max(0, col - 1);
+                const int c1 = std::min(steps, col + 1);
+                const auto dEast = Subtract(at(row, c1), at(row, c0));
+                const auto dSouth = Subtract(at(r1, col), at(r0, col));
+                VECTOR3 n = Cross(dEast, dSouth);
+                const double len = std::sqrt(Dot(n, n));
+                const auto& up = ups[std::size_t(row) * stride + col];
+                if (len > 1e-6) {
+                    const double sign = Dot(n, up) < 0.0 ? -1.0 : 1.0;
+                    n = Scale(n, sign / len);
+                    auto& v = mesh.vertices[std::size_t(row) * stride + col];
+                    v.normal[0] = float(n.x);
+                    v.normal[1] = float(n.y);
+                    v.normal[2] = float(n.z);
+                }
+            }
         }
     }
     for (unsigned row = 0; row < unsigned(steps); ++row) {
@@ -458,11 +499,16 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
     // Extend the edge below the surface to cover gaps between different LODs.
     const float skirt = float(std::max(30.0, 4 * job.radius * (1 - std::cos(job.angle / steps))
         + std::min(10000.0, 0.6 * job.radius * job.angle / steps)));
-    const auto edge = [&mesh, steps, skirt](unsigned start, unsigned increment) {
+    const auto edge = [&mesh, &ups, steps, skirt](unsigned start, unsigned increment) {
         const auto first = unsigned(mesh.vertices.size());
         for (unsigned i = 0; i <= unsigned(steps); ++i) {
-            auto vertex = mesh.vertices[start + increment * i];
-            for (int axis = 0; axis < 3; ++axis) vertex.position[axis] -= skirt * vertex.normal[axis];
+            const unsigned idx = start + increment * i;
+            auto vertex = mesh.vertices[idx];
+            const auto& up = ups[idx];
+            for (int axis = 0; axis < 3; ++axis) {
+                vertex.position[axis] -= skirt * float(up.data[axis]);
+                vertex.normal[axis] = float(up.data[axis]);
+            }
             mesh.vertices.push_back(vertex);
         }
         for (unsigned i = 0; i < unsigned(steps); ++i) {
@@ -499,7 +545,7 @@ double RunwayTerrain::Tile::Height(double lng, double lat, const SceneFrame& gro
 
 const RunwayTerrain::Tile* RunwayTerrain::FindTile(double lng, double lat) const
 {
-    for (int level = detailLevel; level >= 9; --level) {
+    for (int level = maxLevel_; level >= 9; --level) {
         const auto key = At(level, lng, lat);
         if (visible_.count(key)) return &tiles_.at(key);
     }
@@ -594,7 +640,40 @@ double RunwayTerrain::LeafArea() const
 
 size_t RunwayTerrain::DetailCount() const
 {
-    return std::count_if(visible_.begin(), visible_.end(), [](const TileKey& key) { return key.level == detailLevel; });
+    return std::count_if(visible_.begin(), visible_.end(), [this](const TileKey& key) { return key.level == maxLevel_; });
+}
+
+void PopulateAtmosphereView(OBJHANDLE body, const std::string& name, double radius, BodyView& view)
+{
+    if (!view.atmosphere) return;
+#ifndef _WIN32
+    using orbiter::production::RenderConfig;
+    const double mu = Dot(view.camera.origin, view.sun) / std::max(1.0, radius + view.altitude);
+    view.orbital = orbiter::graphics::EarthAppearance(body, radius, view.altitude, mu,
+        *static_cast<const bool*>(RenderConfig(CFGPRM_ATMHAZE)),
+        *static_cast<const bool*>(RenderConfig(CFGPRM_ATMFOG)));
+#endif
+    if (name == "Earth") {
+        view.atmScatter = {0.0058f, 0.0135f, 0.0331f, 80.0f};
+        view.atmColor = {0.46f, 0.67f, 0.86f, 8.0f};
+        return;
+    }
+    const auto* atm = oapiGetPlanetAtmConstants(body);
+    if (!atm) return;
+    const auto* haze = static_cast<const VECTOR3*>(oapiGetObjectParam(body, OBJPRM_PLANET_HAZECOLOUR));
+    VECTOR3 tint = haze ? *haze : atm->color0;
+    const double peak = std::max({tint.x, tint.y, tint.z, 1e-4});
+    tint = Scale(tint, 1.0 / peak);
+    const double topKm = std::clamp((atm->horizonalt > 0.0 ? atm->horizonalt : atm->altlimit * 0.3) * 0.001, 15.0, 400.0);
+    const double scaleKm = std::max(2.0, topKm * 0.12);
+    const double density = std::clamp(std::log1p(std::max(0.0, atm->rho0)) / std::log1p(1.225), 0.12, 2.5);
+    view.atmScatter = {
+        float(0.025 * density * tint.x),
+        float(0.025 * density * tint.y),
+        float(0.025 * density * tint.z),
+        float(topKm)
+    };
+    view.atmColor = {float(atm->color0.x), float(atm->color0.y), float(atm->color0.z), float(scaleKm)};
 }
 
 BodyView RunwayTerrain::View(unsigned width, unsigned height) const
@@ -622,15 +701,7 @@ BodyView RunwayTerrain::View(unsigned width, unsigned height) const
     view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - radius_;
     view.vertical = 1.0 / std::tan(oapiCameraAperture());
     view.horizontal = view.vertical * height / width;
-#ifndef _WIN32
-    if (bodyName_ == "Earth" && view.atmosphere) {
-        using orbiter::production::RenderConfig;
-        view.orbital = orbiter::graphics::EarthAppearance(body_,radius_,view.altitude,
-            Dot(view.camera.origin,view.sun)/(radius_+view.altitude),
-            *static_cast<const bool*>(RenderConfig(CFGPRM_ATMHAZE)),
-            *static_cast<const bool*>(RenderConfig(CFGPRM_ATMFOG)));
-    }
-#endif
+    PopulateAtmosphereView(body_, bodyName_, radius_, view);
     return view;
 }
 

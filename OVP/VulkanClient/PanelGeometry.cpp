@@ -41,4 +41,16 @@ void Scene::PanelGroup(const TextureData* image, const MESHGROUP& group, const M
     panelBatches_.push_back({image ? image : &panelWhite_, first, group.nIdx, alpha, additive});
 }
 
+void Scene::PanelQuad(const TextureData* image, float width, float height, float alpha, bool additive)
+{
+    const auto first = Uint32(panelVertices_.size());
+    panelVertices_.push_back({0.0f, 0.0f, 0.0f, 0.0f});
+    panelVertices_.push_back({width, 0.0f, 1.0f, 0.0f});
+    panelVertices_.push_back({0.0f, height, 0.0f, 1.0f});
+    panelVertices_.push_back({width, 0.0f, 1.0f, 0.0f});
+    panelVertices_.push_back({width, height, 1.0f, 1.0f});
+    panelVertices_.push_back({0.0f, height, 0.0f, 1.0f});
+    panelBatches_.push_back({image ? image : &panelWhite_, first, 6, alpha, additive});
+}
+
 } // namespace orbiter::vulkan

@@ -1,6 +1,8 @@
 // Licensed under the MIT License
 #include "CockpitSketchpad.h"
+#include "NativeInstrumentTarget.h"
 #include "OrbiterNativeBuild.h"
+#include "CelSphereAPI.h"
 #include "Production/SdlFlightJoystick.h"
 #include "Production/ModuleBootstrap.h"
 #include "Production/FlightKeys.h"
@@ -102,6 +104,7 @@ public:
         window_ = SDL_CreateWindow(windowTitle, config.WinW, config.WinH, flags);
         Require(window_ != nullptr, "Open SDL window");
         SDL_GetWindowSizeInPixels(window_, &width_, &height_);
+        scene_.SetOverlaySize(unsigned(std::max(0, width_)), unsigned(std::max(0, height_)));
         scene_.Open(window_, [](OBJHANDLE base) {
             OrbiterScene::BaseGeometry geometry;
             oapi::UInt32 surfaceCount = 0, buildingCount = 0;
@@ -196,13 +199,46 @@ public:
         return input;
     }
 
-    void Resize(int width, int height) override { width_ = width; height_ = height; }
+    void Resize(int width, int height) override {
+        width_ = width; height_ = height;
+        scene_.SetOverlaySize(unsigned(std::max(0, width_)), unsigned(std::max(0, height_)));
+    }
     void PostCreation() override
     {
-        scene_.OpenWorld([&](const char* name) {
-            char path[4096] = {};
-            return RenderTexturePath(name, path, true) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
-        });
+        scene_.OpenWorld(
+            [&](const char* name) {
+                char path[4096] = {};
+                return RenderTexturePath(name, path, true, sizeof(path)) ? std::filesystem::path(path) / "Archive" / "Surf.tree" : std::filesystem::path{};
+            },
+            [&](const char* filename) {
+                char path[4096] = {};
+                if (RenderTexturePath(filename, path, true, sizeof(path)) && std::filesystem::is_regular_file(path))
+                    return std::filesystem::path(path);
+                if (RenderTexturePath(filename, path, false, sizeof(path)) && std::filesystem::is_regular_file(path))
+                    return std::filesystem::path(path);
+                return std::filesystem::path{};
+            });
+        try {
+            struct StarLoader final : oapi::CelestialSphere {
+                explicit StarLoader(oapi::SphereClient* client) : oapi::CelestialSphere(client) {}
+                bool EclDir2WindowPos(const VECTOR3&, int&, int&) const override { return false; }
+                std::vector<oapi::CelestialSphere::StarRenderRec> Read() const { return LoadStars(); }
+            };
+            StarLoader loader(this);
+            const auto stars = loader.Read();
+            std::vector<Vertex> vertices;
+            vertices.reserve(stars.size());
+            for (const auto& star : stars) {
+                vertices.push_back({
+                    {float(star.pos.x), float(star.pos.y), float(star.pos.z)},
+                    {float(star.col.x), float(star.col.y), float(star.col.z)},
+                    {float(star.brightness), 0.0f}
+                });
+            }
+            scene_.SetStars(vertices);
+        } catch (const std::exception& err) {
+            std::clog << clientName << " stars: " << err.what() << '\n';
+        }
         exhaustTexture_ = LoadSurface("Exhaust.dds");
         trailTexture_ = LoadSurface("Contrail1.dds");
         const auto& evidence = GetNativeRenderContext().evidence;
@@ -213,7 +249,10 @@ public:
         loaded_ = true;
     }
     void UpdatePhysicsVisuals() override { scene_.UpdateAttachmentPoses(); if (loaded_) effects_.Advance(); }
-    void Render() override { scene_.BeginPanelFrame(); }
+    void Render() override {
+        scene_.SetOverlaySize(unsigned(std::max(0, width_)), unsigned(std::max(0, height_)));
+        scene_.BeginPanelFrame();
+    }
 
     bool Present() override
     {
@@ -278,15 +317,15 @@ public:
     void clbkIncrSurfaceRef(SURFHANDLE handle) override { scene_.Retain(handle); }
     bool clbkReleaseSurface(SURFHANDLE handle) override { return scene_.Release(handle); }
 
-    bool clbkBlt(SURFHANDLE target, oapi::UInt32 x, oapi::UInt32 y, SURFHANDLE source, oapi::UInt32) const override
+    bool clbkBlt(SURFHANDLE target, oapi::UInt32 x, oapi::UInt32 y, SURFHANDLE source, oapi::UInt32 flag) const override
     {
         unsigned width, height;
-        return scene_.Size(source, width, height) && scene_.Blit(target, x, y, source, 0, 0, width, height);
+        return scene_.Size(source, width, height) && scene_.Blit(target, x, y, source, 0, 0, width, height, flag);
     }
 
     bool clbkBlt(SURFHANDLE target, oapi::UInt32 x, oapi::UInt32 y, SURFHANDLE source,
-        oapi::UInt32 sx, oapi::UInt32 sy, oapi::UInt32 width, oapi::UInt32 height, oapi::UInt32) const override
-    { return scene_.Blit(target, x, y, source, sx, sy, width, height); }
+        oapi::UInt32 sx, oapi::UInt32 sy, oapi::UInt32 width, oapi::UInt32 height, oapi::UInt32 flag) const override
+    { return scene_.Blit(target, x, y, source, sx, sy, width, height, flag); }
 
     bool clbkFillSurface(SURFHANDLE handle, oapi::UInt32 color) const override
     {
@@ -410,14 +449,24 @@ public:
     void StoreMesh(MESHHANDLE, const char*) override {}
     void VisualEvent(OBJHANDLE, VISHANDLE, oapi::UInt32, std::uintptr_t) override {}
     std::vector<NativeJoystickDevice> Joysticks() const override { return joystick_.Devices(); }
-    bool clbkSetSurfaceColourKey(SURFHANDLE, oapi::UInt32) override { return false; }
-    std::unique_ptr<NativeGraphicsContext> SaveGraphicsContext() override { return {}; }
-    std::unique_ptr<NativeGraphicsContext> ActivateMainGraphicsContext() override { return {}; }
-    std::unique_ptr<NativeInstrumentTarget> CreateInstrumentTarget(int, int) override { return {}; }
-    bool UploadSurfacePixels(SURFHANDLE, int, int, const std::vector<std::uint8_t>&) override { return false; }
+    bool clbkSetSurfaceColourKey(SURFHANDLE surface, oapi::UInt32 color) override
+    { return scene_.SetColorKey(surface, color); }
+    std::unique_ptr<NativeGraphicsContext> SaveGraphicsContext() override { return SaveInstrumentGraphicsContext(); }
+    std::unique_ptr<NativeGraphicsContext> ActivateMainGraphicsContext() override { return ActivateInstrumentMainContext(); }
+    std::unique_ptr<NativeInstrumentTarget> CreateInstrumentTarget(int w, int h) override { return CreateInstrumentRenderTarget(w, h); }
+    bool UploadSurfacePixels(SURFHANDLE surface, int width, int height, const std::vector<std::uint8_t>& pixels) override
+    {
+        if (!surface || width <= 0 || height <= 0 || pixels.size() != std::size_t(width) * std::size_t(height) * 4)
+            return false;
+        auto* tex = scene_.Writable(surface);
+        if (!tex || tex->width != unsigned(width) || tex->height != unsigned(height)) return false;
+        std::memcpy(tex->pixels.data(), pixels.data(), pixels.size());
+        return true;
+    }
     bool clbkGetRenderParam(oapi::UInt32, oapi::UInt32*) const override { return false; }
-    bool clbkScaleBlt(SURFHANDLE, oapi::UInt32, oapi::UInt32, oapi::UInt32, oapi::UInt32, SURFHANDLE,
-        oapi::UInt32, oapi::UInt32, oapi::UInt32, oapi::UInt32, oapi::UInt32) const override { return false; }
+    bool clbkScaleBlt(SURFHANDLE tgt, oapi::UInt32 tx, oapi::UInt32 ty, oapi::UInt32 tw, oapi::UInt32 th,
+        SURFHANDLE src, oapi::UInt32 sx, oapi::UInt32 sy, oapi::UInt32 sw, oapi::UInt32 sh, oapi::UInt32 flag) const override
+    { return scene_.ScaleBlit(tgt, tx, ty, tw, th, src, sx, sy, sw, sh, flag); }
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, bool additive) override
     { clbkRender2DPanel(surfaces, mesh, tx, 1.0f, additive); }
     void clbkRender2DPanel(SURFHANDLE* surfaces, MESHHANDLE mesh, MATRIX3* tx, float alpha, bool additive) override
@@ -465,7 +514,7 @@ private:
     SURFHANDLE LoadSurface(const char* name, bool path = false)
     {
         char resolved[4096] = {};
-        if (!name || !RenderTexturePath(name, resolved, path)) return nullptr;
+        if (!name || !RenderTexturePath(name, resolved, path, sizeof(resolved))) return nullptr;
         try {
             return scene_.Load(resolved);
         } catch (const std::exception& error) {

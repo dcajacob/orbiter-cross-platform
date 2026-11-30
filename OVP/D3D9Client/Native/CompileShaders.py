@@ -321,10 +321,57 @@ float4 PlumePS(PlumeOut i):COLOR {
     return tex2D(SimpleS,i.uv)*float4(i.paint.y,i.paint.y*(1+i.paint.z)*0.5,i.paint.y*i.paint.z,i.paint.x);
 }
 """
+    stars = """
+float4 starOptions : register(c15); // x = skyBrightness, y = pointSize
+struct StarOut { float4 pos:POSITION; float4 col:TEXCOORD0; float psize:PSIZE; };
+StarOut StarVS(NTVERTEX v) {
+    StarOut o;
+    float4 c = mul(float4(v.posL, 1.0f), gVP);
+    o.pos = float4(c.xy, 0.0f, c.w);
+    o.psize = starOptions.y;
+    float sky = saturate(starOptions.x);
+    float vis = v.tex0.y > 0.5f
+        ? max(0.2f, 1.0f - 0.7f * sky)
+        : saturate((v.tex0.x - sky * 0.75f) / max(0.15f, 1.0f - sky * 0.5f)) * (1.0f - 0.85f * sky);
+    o.col = float4(v.nrmL * vis, vis);
+    return o;
+}
+float4 StarPS(StarOut i):COLOR {
+    clip(i.col.a - 0.002f);
+    return i.col;
+}
+"""
+    rings = """
+float4 ringAmbient : register(c18);
+struct RingOut { float4 pos:POSITION; float2 uv:TEXCOORD0; float3 posL:TEXCOORD1; };
+RingOut RingVS(NTVERTEX v) {
+    RingOut o;
+    float3 posW = mul(float4(v.posL, 1.0f), gW).xyz;
+    o.pos = mul(float4(posW, 1.0f), gVP);
+    o.uv = v.tex0;
+    o.posL = v.posL;
+    return o;
+}
+float4 RingPS(RingOut f):COLOR {
+    float4 c = tex2D(SimpleS, f.uv);
+    clip(c.a - 0.01f);
+    float3 sunDir = normalize(-gSun.Dir);
+    float t = dot(f.posL, sunDir);
+    float shadow = 1.0f;
+    if (t < 0.0f) {
+        float d2 = max(0.0f, dot(f.posL, f.posL) - t * t);
+        shadow = smoothstep(0.985f, 1.015f, sqrt(d2));
+    }
+    float amb = clamp(ringAmbient.x, 0.04f, 0.5f);
+    return float4(c.rgb * lerp(amb, 1.0f, shadow), c.a);
+}
+"""
     programs = [
         ("OrbitSkyVS", "OrbitSkyPS", orbital_sky),
         (None, "DaySkyPS", orbital_sky),
         ("PlumeVS", "PlumePS", particles),
+        ("StarVS", "StarPS", stars),
+        ("RingVS", "RingPS", rings),
         ("ShadowMapOIT_VS", "VesselDepthPS", vessel_caster),
         ("EarthTerrainVS", "EarthTerrainPS", earth_terrain),
         ("BasicVS", "PanelTechPS", definitions("D3D9Client.fx", "BasicVS PanelTechPS")),

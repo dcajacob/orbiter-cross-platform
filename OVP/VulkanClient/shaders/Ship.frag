@@ -17,6 +17,7 @@ layout(set=3,binding=0,std140) uniform Material {
 } material;
 layout(location=0) out vec4 color;
 layout(location=6) flat in float airless;
+layout(location=7) flat in vec2 lightingParams;
 void main() {
     vec4 texel = texture(skin, texcoord);
     // Live MFD surfaces already contain the instrument color. The HUD uses
@@ -36,6 +37,8 @@ void main() {
         return;
     }
     if (alpha < 0.01) discard;
+    float sunVis = clamp(lightingParams.x, 0.0, 1.0);
+    float ambFill = max(lightingParams.y, 0.45 * sunVis);
     vec3 lit;
     if (material.emission.a == 0.0) {
         vec3 n = normalize(surfaceNormal);
@@ -45,9 +48,9 @@ void main() {
             float ink = max(max(texel.r, texel.g), texel.b);
             lamp *= mix(0.04, 1.0, smoothstep(0.4, 0.75, ink));
         }
-        lit = texel.rgb * (0.45 * material.ambient.rgb + 0.55 * incidence * material.diffuse.rgb)
+        lit = texel.rgb * (ambFill * material.ambient.rgb + 0.55 * sunVis * incidence * material.diffuse.rgb)
             + material.emission.rgb * lamp;
-        if (incidence > 0.0 && material.specular.w > 0.0) {
+        if (incidence > 0.0 && sunVis > 0.0 && material.specular.w > 0.0) {
             float highlight = max(dot(reflect(-toLight, n), normalize(toEye)), 0.0);
             float power = material.specular.w;
             vec3 reflectance = material.specular.rgb;
@@ -56,11 +59,11 @@ void main() {
                 power = clamp(2.0 / max(0.002, pow(finish.b, 4.0)) - 2.0, 1.0, 256.0);
                 reflectance = mix(reflectance, texel.rgb, finish.a);
             }
-            lit += 0.55 * reflectance * pow(highlight, power);
+            lit += 0.55 * sunVis * reflectance * pow(highlight, power);
         }
     } else {
         float haze = (1.0-airless) * smoothstep(4000.0, 65000.0, distanceAlongView);
-        float illumination = 0.45 + 0.55 * max(dot(normalize(surfaceNormal), toLight), 0.0);
+        float illumination = ambFill + 0.55 * sunVis * max(dot(normalize(surfaceNormal), toLight), 0.0);
         lit = texel.rgb * material.diffuse.rgb * illumination;
         if (material.emission.a == 1.0) lit = mix(lit, vec3(0.42, 0.61, 0.80), haze);
         if (material.emission.a == 2.0) alpha *= 1.0 - haze;

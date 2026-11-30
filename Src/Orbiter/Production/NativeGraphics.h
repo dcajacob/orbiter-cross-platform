@@ -8,6 +8,7 @@
 #include "FlightInput.h"
 #include "CustomCommands.h"
 #include "NativeInstrumentTarget.h"
+#include <cstddef>
 #include <memory>
 #include <vector>
 class Config;class Camera;class PlanetarySystem;class MeshManager;class TimeData;class Vessel;class Pane;class Select;class InputBox;
@@ -139,6 +140,7 @@ ORBITER_PRODUCTION_API SURFHANDLE RenderCockpitVcHud(const VCHUDSPEC**);
 ORBITER_PRODUCTION_API void RenderCockpitOverlay();
 ORBITER_PRODUCTION_API const void* RenderConfig(oapi::UInt32);
 ORBITER_PRODUCTION_API bool RenderTexturePath(const char*,char*,bool planet);
+ORBITER_PRODUCTION_API bool RenderTexturePath(const char*,char*,bool planet,std::size_t capacity);
 ORBITER_PRODUCTION_API void RenderRegisterVisual(OBJHANDLE,VISHANDLE);
 ORBITER_PRODUCTION_API void RenderUnregisterVisual(OBJHANDLE);
 ORBITER_PRODUCTION_API oapi::UInt32 RenderBaseTiles(OBJHANDLE,const SurftileSpec**);

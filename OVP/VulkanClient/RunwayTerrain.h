@@ -56,6 +56,7 @@ private:
         Tile tile;
         std::vector<double> elevations;
         double west, north, angle, radius;
+        int maxLevel = 19;
     };
     struct Prepared {
         TileKey key;
@@ -72,7 +73,8 @@ private:
     std::string bodyName_;
     OBJHANDLE body_ = nullptr;
     SceneFrame local_{};
-    double longitude_ = 0, latitude_ = 0, radius_ = 0, altitude_ = 0;
+    double longitude_ = 0, latitude_ = 0, radius_ = 0, altitude_ = 0, maxElevation_ = 9000.0;
+    int maxLevel_ = 19;
     TileKey requested_{0, 0, 0};
     std::filesystem::path filename_;
     std::filesystem::path imagery_;
@@ -86,5 +88,7 @@ private:
     std::optional<Job> sampling_;
     std::unique_ptr<Loader> loader_;
 };
+
+void PopulateAtmosphereView(OBJHANDLE body, const std::string& name, double radius, BodyView& view);
 
 } // namespace orbiter::vulkan

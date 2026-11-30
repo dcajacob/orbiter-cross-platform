@@ -52,6 +52,32 @@ struct SceneUniform {
     float light[4];
     float eye[4];
     std::array<float, 16> shadowTransform{};
+    float lighting[4]{1.0f, 0.0f, 0.0f, 0.0f}; // sunVisibility, ambientFill, globalAmbient, unused
+};
+
+struct LegacyBodyDraw {
+    OBJHANDLE handle = nullptr;
+    SceneUniform uniform{};
+};
+
+struct RingDraw {
+    OBJHANDLE handle = nullptr;
+    SceneUniform uniform{};
+};
+
+struct SunBillboard {
+    std::array<Vertex, 6> vertices{};
+    const TextureData* texture = nullptr;
+};
+
+struct CelestialFrame {
+    std::vector<LegacyBodyDraw> legacyBodies;
+    std::vector<RingDraw> rings;
+    std::vector<Vertex> dots;
+    std::vector<SunBillboard> suns;
+    SceneUniform directionUniform{};
+    float skyBrightness = 0.0f;
+    float globalAmbient = 0.0f;
 };
 
 struct VesselDraw {
@@ -130,6 +156,10 @@ public:
 
     void Open(SDL_Window*, bool trace, int requestedSamples = 1);
     void SetPlanet(const std::filesystem::path&, OBJHANDLE);
+    void SetStars(const std::vector<Vertex>&);
+    void SetLegacyBody(OBJHANDLE, const SceneMesh&);
+    void SetPlanetaryRing(OBJHANDLE, const SceneMesh&);
+    void RemoveLegacyBody(OBJHANDLE) noexcept;
     void SetShip(OBJHANDLE, const SceneMesh&);
     void AddBase(unsigned index, const SceneMesh&, bool shadows);
     void RemoveBase(unsigned index) noexcept;
@@ -142,7 +172,8 @@ public:
     void SetShadow(OBJHANDLE, const std::vector<Vertex>&);
     void RemoveShip(OBJHANDLE) noexcept;
     bool Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view,
-        const std::vector<BodyView>& distant = {}, const std::filesystem::path& sample = {});
+        const std::vector<BodyView>& distant = {}, const std::filesystem::path& sample = {},
+        const CelestialFrame& celestial = {});
     void InitGui();
     void NewGuiFrame();
     void FinishGui();
@@ -150,6 +181,7 @@ public:
     std::uint64_t GuiTexture(const TextureData*);
     void BeginPanelFrame() { panelBatches_.clear(); panelVertices_.clear(); }
     void PanelGroup(const TextureData*, const MESHGROUP&, const MATRIX3&, float alpha, bool additive);
+    void PanelQuad(const TextureData*, float width, float height, float alpha = 1.0f, bool additive = false);
     void ForgetPanelTexture(const TextureData*);
     void Capture(std::filesystem::path path) { capture_ = std::move(path); }
     const FrameTimings& Timings() const { return timings_; }
@@ -265,7 +297,7 @@ private:
     void Release(GroundTile&) noexcept;
     void UpdateVesselVertices(const std::vector<Vertex>&, SDL_GPUBuffer*, SDL_GPUTransferBuffer*&, Uint32 bytes);
     SDL_GPUTexture* UploadTexture(const TextureData&, bool completeMipChain = false);
-    SDL_GPUGraphicsPipeline* CreatePipeline(SDL_GPUShader*, SDL_GPUShader*, DrawPass);
+    SDL_GPUGraphicsPipeline* CreatePipeline(SDL_GPUShader*, SDL_GPUShader*, DrawPass, bool doubleSided = false);
     void ResizeDepth(unsigned, unsigned);
     void SaveFrame(SDL_GPUCommandBuffer*, SDL_GPUTexture*, SDL_GPUTexture*, unsigned, unsigned, const std::filesystem::path& sample);
 
@@ -278,6 +310,15 @@ private:
     SDL_GPUSampler* terrainSampler_ = nullptr;
     SDL_GPUSampler* cloudSampler_ = nullptr;
     SDL_GPUGraphicsPipeline* sky_ = nullptr;
+    SDL_GPUGraphicsPipeline* starPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* ringPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* spherePipeline_ = nullptr;
+    SDL_GPUBuffer* starsBuffer_ = nullptr;
+    SDL_GPUBuffer* dotsBuffer_ = nullptr;
+    SDL_GPUBuffer* sunBuffer_ = nullptr;
+    unsigned starCount_ = 0;
+    std::map<OBJHANDLE, GpuMesh> legacyBodies_;
+    std::map<OBJHANDLE, GpuMesh> planetaryRings_;
     SDL_GPUGraphicsPipeline* terrain_ = nullptr;
     SDL_GPUGraphicsPipeline* opaque_ = nullptr;
     SDL_GPUGraphicsPipeline* translucent_ = nullptr;

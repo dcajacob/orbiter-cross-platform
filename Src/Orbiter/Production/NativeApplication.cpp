@@ -50,6 +50,7 @@
 #include "MathObservation.h"
 #include "ContactObservation.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -257,6 +258,8 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
     TimeJumpData scriptJump{};
     INTERPRETERHANDLE scenarioInterpreter=nullptr;
     std::unique_ptr<Pane> cockpit;
+    const std::thread::id cockpitThread = std::this_thread::get_id();
+    std::atomic<bool> cockpitFocusPending{false};
     bool instrumentResources=false,cockpitObserved=false,guiCreated=false;
     std::ofstream cockpitState,playbackTrace;
     CockpitSystemClock cockpitClock;
@@ -1130,6 +1133,13 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
     void SetView(Body* body,int mode) override {render.camera->Attach(body,mode);force=true;LifetimeEvent("camera.target",render.camera->Target()->Name(),render.camera->IsExternal()?"external":"internal");}
     void PaneFocusChanged(Vessel* vessel) override {
 #ifdef ORBITER_NATIVE_COCKPIT
+        // Lua can change the world focus from its interpreter thread. Panel
+        // loading allocates graphics resources on the window's context.
+        if (std::this_thread::get_id() != cockpitThread) {
+            cockpitFocusPending.store(true);
+            return;
+        }
+        cockpitFocusPending.store(false);
         if(cockpit)cockpit->FocusChanged(vessel);
 #endif
     }
@@ -1219,6 +1229,8 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         for(UInt32 i=0;i<system->nVessel();++i)system->GetVessel(i)->ModulePostStep(time.SimT1,time.SimDT,time.MJD1);
 #ifdef ORBITER_NATIVE_COCKPIT
         scripts.PostStep(time.SimT1,time.SimDT,time.MJD1);
+        if (cockpitFocusPending.exchange(false) && cockpit)
+            cockpit->FocusChanged(render.focus);
 #endif
         LifetimeEvent("module.post");
     }
@@ -1471,6 +1483,7 @@ int main(int argc,char** argv) {
 #ifdef ORBITER_NATIVE_COCKPIT
                     if(directCockpit && application.render.camera->IsInternal()) application.cockpit->Render();
                     application.cockpit->Draw();
+                    if(directCockpit) application.annotations.Render();
                     application.render.graphics->RenderGui();
 #endif
                     if(!application.render.graphics->Present())throw std::runtime_error("Native frame presentation failed");++presented;

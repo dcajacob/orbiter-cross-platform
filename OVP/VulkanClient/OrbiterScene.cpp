@@ -1,6 +1,8 @@
 // Licensed under the MIT License
 #include "OrbiterScene.h"
+#include "LegacyBodies.h"
 #include "../OGLClient/CockpitGlass.h"
+#include "../D3D9Client/Native/OrbitalLight.h"
 #include "OrbiterPlanetData.h"
 #ifdef ORBITER_DXVK_NATIVE
 #include "../D3D9Client/Native/VesselMaterials.h"
@@ -21,7 +23,9 @@
 
 #ifndef _WIN32
 #include "Base.h"
+#include "Planet.h"
 #include "Production/NativeInterpreterSdk.h"
+#include "Production/OrbitalVesselLight.h"
 #endif
 
 namespace orbiter::vulkan {
@@ -120,11 +124,43 @@ const TextureData* OrbiterScene::Lookup(SURFHANDLE surface) const
 
 TextureData* OrbiterScene::Writable(SURFHANDLE surface)
 {
+    if (!surface) {
+        if (!overlayWidth_ || !overlayHeight_) return nullptr;
+        if (overlaySurface_.width != overlayWidth_ || overlaySurface_.height != overlayHeight_) {
+            scene_.ForgetPanelTexture(&overlaySurface_);
+            overlaySurface_.width = overlayWidth_;
+            overlaySurface_.height = overlayHeight_;
+            overlaySurface_.levels = 1;
+            overlaySurface_.blockBytes = 0;
+            overlaySurface_.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            overlaySurface_.pixels.assign(std::size_t(overlayWidth_) * overlayHeight_ * 4, 0);
+        } else if (!overlayDirty_) {
+            std::fill(overlaySurface_.pixels.begin(), overlaySurface_.pixels.end(), std::uint8_t(0));
+        }
+        overlayDirty_ = true;
+        ++overlaySurface_.revision;
+        return &overlaySurface_;
+    }
     const auto it = surfaces_.find(surface);
     if (it == surfaces_.end()) return nullptr;
     MakeTextureWritable(*it->second);
     ++it->second->revision;
     return it->second.get();
+}
+
+void OrbiterScene::EnqueueOverlay(unsigned width, unsigned height)
+{
+    if (!overlayDirty_ || overlaySurface_.width != width || overlaySurface_.height != height) return;
+    auto* px = overlaySurface_.pixels.data();
+    for (std::size_t i = 0, n = overlaySurface_.pixels.size(); i < n; i += 4) {
+        const unsigned a = px[i + 3];
+        if (a > 0 && a < 255) {
+            px[i]     = std::uint8_t(std::min<unsigned>(255, (unsigned(px[i])     * 255u + a / 2) / a));
+            px[i + 1] = std::uint8_t(std::min<unsigned>(255, (unsigned(px[i + 1]) * 255u + a / 2) / a));
+            px[i + 2] = std::uint8_t(std::min<unsigned>(255, (unsigned(px[i + 2]) * 255u + a / 2) / a));
+        }
+    }
+    scene_.PanelQuad(&overlaySurface_, float(width), float(height), 1.0f, false);
 }
 
 void OrbiterScene::Retain(SURFHANDLE surface)
@@ -139,8 +175,17 @@ bool OrbiterScene::Release(SURFHANDLE surface)
     if (it == surfaces_.end()) return false;
     if (--it->second->references == 0) {
         scene_.ForgetPanelTexture(it->second.get());
+        colorKeys_.erase(surface);
         surfaces_.erase(it);
     }
+    return true;
+}
+
+bool OrbiterScene::SetColorKey(SURFHANDLE surface, std::uint32_t color)
+{
+    if (!surfaces_.count(surface)) return false;
+    if (color == SURF_NO_CK) colorKeys_.erase(surface);
+    else colorKeys_[surface] = color & 0x00FFFFFFu;
     return true;
 }
 
@@ -177,23 +222,35 @@ bool OrbiterScene::Fill(SURFHANDLE surface, unsigned x, unsigned y, unsigned wid
 }
 
 bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE source,
-    unsigned sx, unsigned sy, unsigned width, unsigned height)
+    unsigned sx, unsigned sy, unsigned width, unsigned height, std::uint32_t flags)
 {
-    const auto dest = surfaces_.find(target);
+    TextureData* outputPtr = nullptr;
+    if (target) {
+        const auto dest = surfaces_.find(target);
+        if (dest == surfaces_.end()) return false;
+        outputPtr = dest->second.get();
+    } else {
+        outputPtr = Writable(nullptr);
+    }
     const auto* input = Lookup(source);
-    if (dest == surfaces_.end() || !input) return false;
-    auto& output = *dest->second;
+    if (!outputPtr || !input) return false;
+    auto& output = *outputPtr;
     if (x > output.width || y > output.height || sx > input->width || sy > input->height)
         return false;
-    MakeTextureWritable(output);
+    if (target) MakeTextureWritable(output);
     width = std::min({width, output.width - x, input->width - sx});
     height = std::min({height, output.height - y, input->height - sy});
+    const auto ckIt = (flags & BLT_SRCCOLORKEY) ? colorKeys_.find(source) : colorKeys_.end();
+    const bool hasColorKey = ckIt != colorKeys_.end();
+    const std::uint8_t ckR = hasColorKey ? std::uint8_t(ckIt->second) : 0;
+    const std::uint8_t ckG = hasColorKey ? std::uint8_t(ckIt->second >> 8) : 0;
+    const std::uint8_t ckB = hasColorKey ? std::uint8_t(ckIt->second >> 16) : 0;
     bool changed = false;
     for (unsigned row = 0; row < height; ++row) {
         // Copy bottom-up when a self-blit overlaps subsequent source rows.
         const auto offset = input == &output && y > sy ? height - 1 - row : row;
         auto* pixels = output.pixels.data() + (std::size_t(y + offset) * output.width + x) * 4;
-        if (!input->blockBytes && input->format == output.format) {
+        if (target && !hasColorKey && !input->blockBytes && input->format == output.format) {
             const auto* sourceRow = input->pixels.data() + (std::size_t(sy + offset) * input->width + sx) * 4;
             if (std::memcmp(pixels, sourceRow, 4 * width) != 0) {
                 std::memmove(pixels, sourceRow, 4 * width);
@@ -202,7 +259,9 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
             continue;
         }
         for (unsigned col = 0; col < width; ++col) {
-            const auto rgba = ReadTexturePixel(*input, sx + col, sy + offset);
+            auto rgba = ReadTexturePixel(*input, sx + col, sy + offset);
+            if (hasColorKey && rgba[0] == ckR && rgba[1] == ckG && rgba[2] == ckB) continue;
+            if (!target) rgba[3] = 255;
             auto* targetPixel = pixels + 4 * col;
             if (std::memcmp(targetPixel, rgba.data(), rgba.size()) != 0) {
                 std::memcpy(targetPixel, rgba.data(), rgba.size());
@@ -212,6 +271,53 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
     }
     // Vessel callbacks can repaint exactly the same digits every step.
     // Keep the resident texture and its mip chain until a texel changes.
+    if (changed) ++output.revision;
+    return true;
+}
+
+bool OrbiterScene::ScaleBlit(SURFHANDLE target, unsigned tx, unsigned ty, unsigned tw, unsigned th,
+    SURFHANDLE source, unsigned sx, unsigned sy, unsigned sw, unsigned sh, std::uint32_t flags)
+{
+    if (!tw || !th || !sw || !sh) return false;
+    TextureData* outputPtr = nullptr;
+    if (target) {
+        const auto dest = surfaces_.find(target);
+        if (dest == surfaces_.end()) return false;
+        outputPtr = dest->second.get();
+    } else {
+        outputPtr = Writable(nullptr);
+    }
+    const auto* input = Lookup(source);
+    if (!outputPtr || !input) return false;
+    auto& output = *outputPtr;
+    if (tx >= output.width || ty >= output.height || sx >= input->width || sy >= input->height)
+        return false;
+    if (target) MakeTextureWritable(output);
+    const unsigned copyW = std::min(tw, output.width - tx);
+    const unsigned copyH = std::min(th, output.height - ty);
+    const unsigned maxSx = input->width - 1;
+    const unsigned maxSy = input->height - 1;
+    const auto ckIt = (flags & BLT_SRCCOLORKEY) ? colorKeys_.find(source) : colorKeys_.end();
+    const bool hasColorKey = ckIt != colorKeys_.end();
+    const std::uint8_t ckR = hasColorKey ? std::uint8_t(ckIt->second) : 0;
+    const std::uint8_t ckG = hasColorKey ? std::uint8_t(ckIt->second >> 8) : 0;
+    const std::uint8_t ckB = hasColorKey ? std::uint8_t(ckIt->second >> 16) : 0;
+    bool changed = false;
+    for (unsigned row = 0; row < copyH; ++row) {
+        const unsigned srcRow = std::min(maxSy, sy + unsigned((std::uint64_t(row) * sh) / th));
+        auto* pixels = output.pixels.data() + (std::size_t(ty + row) * output.width + tx) * 4;
+        for (unsigned col = 0; col < copyW; ++col) {
+            const unsigned srcCol = std::min(maxSx, sx + unsigned((std::uint64_t(col) * sw) / tw));
+            auto rgba = ReadTexturePixel(*input, srcCol, srcRow);
+            if (hasColorKey && rgba[0] == ckR && rgba[1] == ckG && rgba[2] == ckB) continue;
+            if (!target) rgba[3] = 255;
+            auto* targetPixel = pixels + 4 * col;
+            if (std::memcmp(targetPixel, rgba.data(), rgba.size()) != 0) {
+                std::memcpy(targetPixel, rgba.data(), rgba.size());
+                changed = true;
+            }
+        }
+    }
     if (changed) ++output.revision;
     return true;
 }
@@ -326,29 +432,85 @@ void OrbiterScene::OpenWorld(std::filesystem::path archive)
     OpenWorld([&](const char* name) { return std::strcmp(name, "Earth") == 0 ? archive : std::filesystem::path{}; });
 }
 
-void OrbiterScene::OpenWorld(const SurfaceArchive& archive)
+void OrbiterScene::OpenWorld(const SurfaceArchive& archive, TextureLookup textures)
 {
     CloseWorld();
+    starTex_ = {};
+    if (textures) {
+        const auto starPath = textures("Star.dds");
+        if (!starPath.empty() && std::filesystem::is_regular_file(starPath)) {
+            try { starTex_ = ReadDds(starPath); } catch (...) { starTex_ = {}; }
+        }
+    }
+    const auto resolveTex = [&](const std::string& filename) {
+        if (!textures) return std::filesystem::path{};
+        auto found = textures(filename.c_str());
+        if (!found.empty() && std::filesystem::is_regular_file(found)) return found;
+        return std::filesystem::path{};
+    };
     for (unsigned i = 0; i < oapiGetGbodyCount(); ++i) {
         auto body = oapiGetGbodyByIndex(i);
-        if (oapiGetObjectType(body) != OBJTP_PLANET) continue;
+        const int type = oapiGetObjectType(body);
+        if (type == OBJTP_STAR) {
+            stars_.push_back(body);
+            continue;
+        }
+        if (type != OBJTP_PLANET) continue;
         char name[256]{};
         oapiGetObjectName(body, name, sizeof(name));
-        auto path = archive(name);
-        if (!std::filesystem::is_regular_file(path)) continue;
-        bodies_.push_back({body, name, path, oapiGetSize(body), nullptr});
-
+        SurfaceBody entry;
+        entry.handle = body;
+        entry.name = name;
+        entry.radius = oapiGetSize(body);
+#ifndef _WIN32
+        const auto& alb = static_cast<const Planet*>(body)->Albedo();
+        entry.albedo = {
+            std::clamp(float(alb.x), 0.35f, 1.0f),
+            std::clamp(float(alb.y), 0.35f, 1.0f),
+            std::clamp(float(alb.z), 0.35f, 1.0f)
+        };
+#endif
+        const auto treePath = archive(name);
+        if (!treePath.empty() && std::filesystem::is_regular_file(treePath)) {
+            entry.kind = BodyKind::Tree;
+            entry.archive = treePath;
+        } else {
+            const auto texPath = resolveTex(entry.name + ".tex");
+            if (!texPath.empty()) {
+                entry.kind = BodyKind::LegacyTex;
+                entry.archive = texPath;
+            } else {
+                entry.kind = BodyKind::FallbackSphere;
+            }
+        }
+        if (const auto* hasRings = static_cast<const bool*>(oapiGetObjectParam(body, OBJPRM_PLANET_HASRINGS)); hasRings && *hasRings) {
+            entry.ringMin = *static_cast<const double*>(oapiGetObjectParam(body, OBJPRM_PLANET_RINGMINRAD));
+            entry.ringMax = *static_cast<const double*>(oapiGetObjectParam(body, OBJPRM_PLANET_RINGMAXRAD));
+            auto ringPath = resolveTex(entry.name + "_ring_2048.dds");
+            if (!ringPath.empty()) {
+                entry.ringFile = ringPath;
+                entry.ring1D = true;
+            } else {
+                ringPath = resolveTex(entry.name + "_ring.tex");
+                if (!ringPath.empty()) {
+                    entry.ringFile = ringPath;
+                    entry.ring1D = false;
+                }
+            }
+        }
+        bodies_.push_back(std::move(entry));
     }
-    if (bodies_.empty()) throw std::runtime_error("No planetary surface archives available");
+    if (bodies_.empty()) throw std::runtime_error("No planetary surface archives or bodies available");
     worldOpen_ = true;
 }
 
-void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned height)
+void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned height, CelestialFrame& celestial, float globalAmbient)
 {
     SurfaceBody* local = nullptr;
     double closest = std::numeric_limits<double>::max();
     distant_.clear();
     const double focal = 0.5 * height / std::tan(oapiCameraAperture());
+    const auto sunPos = SunPosition();
     for (auto& body : bodies_) {
         VECTOR3 pos;
         oapiGetGlobalPos(body.handle, &pos);
@@ -368,42 +530,103 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                 scene_.SelectTiles(body.handle, {}, {});
                 body.tiles.reset();
             }
+            VECTOR3 pos;
+            oapiGetGlobalPos(body.handle, &pos);
+            const auto toBody = Subtract(pos, camera);
+            const double dist = std::sqrt(Dot(toBody, toBody));
+            if (dist > 0.0) {
+                const auto toSun = Subtract(sunPos, pos);
+                const double sunDist = std::sqrt(Dot(toSun, toSun));
+                const double phase = sunDist > 0.0 ? std::clamp(0.65 - 0.35 * Dot(toBody, toSun) / (dist * sunDist), 0.3, 1.0) : 1.0;
+                const auto dir = Scale(toBody, 1.0 / dist);
+                celestial.dots.push_back({
+                    {float(dir.x), float(dir.y), float(dir.z)},
+                    {float(body.albedo[0] * phase), float(body.albedo[1] * phase), float(body.albedo[2] * phase)},
+                    {1.0f, 1.0f}
+                });
+            }
             continue;
         }
-        if (!body.cloudsChecked) {
-            body.cloudsChecked = true;
+        if (body.kind == BodyKind::Tree) {
+            if (!body.cloudsChecked) {
+                body.cloudsChecked = true;
 #ifndef ORBITER_DXVK_NATIVE
-            const auto file = body.archive.parent_path() / "Cloud.tree";
-            if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
-                std::filesystem::is_regular_file(file)) {
-                const auto maxLevel = *static_cast<const int*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDMAXLEVEL));
-                const auto clouds = ReadCloudMap(file, maxLevel);
-                if (clouds.width) {
-                    scene_.SetCloudMap(body.handle, clouds, file, maxLevel);
-                    SceneLog(std::string(clientName) + " cloud map: " + body.name + " " +
-                        std::to_string(clouds.width) + "x" + std::to_string(clouds.height));
+                const auto file = body.archive.parent_path() / "Cloud.tree";
+                if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
+                    std::filesystem::is_regular_file(file)) {
+                    const auto maxLevel = *static_cast<const int*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDMAXLEVEL));
+                    const auto clouds = ReadCloudMap(file, maxLevel);
+                    if (clouds.width) {
+                        scene_.SetCloudMap(body.handle, clouds, file, maxLevel);
+                        SceneLog(std::string(clientName) + " cloud map: " + body.name + " " +
+                            std::to_string(clouds.width) + "x" + std::to_string(clouds.height));
+                    }
                 }
-            }
 #endif
+            }
+            if (!body.tiles) {
+                body.tiles = std::make_unique<RunwayTerrain>();
+                body.tiles->Open(body.handle, body.name, body.archive, camera);
+            }
+            if (&body != local) {
+                auto view = body.tiles->View(width, height);
+                body.tiles->Update(view, height, scene_);
+                distant_.push_back(view);
+            }
+        } else {
+            if (!body.legacyUploaded) {
+                body.legacyUploaded = true;
+                if (body.kind == BodyKind::LegacyTex) {
+                    try { body.sphereTex = ReadLegacyTex(body.archive); }
+                    catch (const std::exception& err) { SceneLog(std::string(clientName) + " legacy texture: " + err.what()); }
+                }
+                const auto mesh = BuildUnitSphereMesh(body.sphereTex.width ? &body.sphereTex : nullptr, body.albedo);
+                scene_.SetLegacyBody(body.handle, mesh);
+            }
         }
-        if (!body.tiles) {
-            body.tiles = std::make_unique<RunwayTerrain>();
-            body.tiles->Open(body.handle, body.name, body.archive, camera);
-        }
-        if (&body != local) {
-            auto view = body.tiles->View(width, height);
-            body.tiles->Update(view, height, scene_);
-            distant_.push_back(view);
+        if (!body.ringFile.empty() && !body.ringUploaded) {
+            body.ringUploaded = true;
+            try {
+                body.ringTex = body.ring1D ? ReadDds(body.ringFile) : ReadLegacyTex(body.ringFile);
+                if (body.ringTex.width) {
+                    const auto ringMesh = BuildRingMesh(&body.ringTex, body.ringMin, body.ringMax, body.ring1D);
+                    scene_.SetPlanetaryRing(body.handle, ringMesh);
+                }
+            } catch (const std::exception& err) {
+                SceneLog(std::string(clientName) + " planetary ring: " + err.what());
+            }
         }
     }
     if (switched) {
         activeBody_ = local->handle;
+        activeName_ = local->name;
+        activeRadius_ = local->radius;
         for (auto& base : bases_) if (base.loaded) scene_.RemoveBase(base.index);
         bases_.clear();
-        terrain_ = local->tiles.get();
+        terrain_ = local->kind == BodyKind::Tree ? local->tiles.get() : nullptr;
         LoadBaseList(local->handle);
-        scene_.SetPlanet(local->archive, local->handle);
+        scene_.SetPlanet(local->kind == BodyKind::Tree ? local->archive : std::filesystem::path{}, local->handle);
         SceneLog(std::string(clientName) + " surface reference: " + local->name);
+    }
+    SceneFrame camFrame;
+    VECTOR3 camPos;
+    MATRIX3 camRot;
+    oapiCameraGlobalPos(&camPos);
+    oapiCameraRotationMatrix(&camRot);
+    camFrame.origin = camPos;
+    camFrame.axes = Axes(camRot);
+    const double vertical = 1.0 / std::tan(oapiCameraAperture());
+    const double horizontal = vertical * height / width;
+    for (const auto& body : bodies_) {
+        if (!body.resolved && &body != local) continue;
+        if (body.kind != BodyKind::Tree && body.legacyUploaded) {
+            celestial.legacyBodies.push_back({body.handle,
+                MakeScaledBodyUniform(ObjectFrame(body.handle), camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient)});
+        }
+        if (body.ringUploaded && body.ringTex.width) {
+            celestial.rings.push_back({body.handle,
+                MakeScaledBodyUniform(ObjectFrame(body.handle), camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient)});
+        }
     }
 }
 
@@ -418,7 +641,14 @@ void OrbiterScene::LoadBaseList(OBJHANDLE body)
 #else
         static_cast<const Base*>(base)->EquPos(lng, lat);
 #endif
-        bases_.push_back({i, base, terrain_->BasePosition(lng, lat), lng, lat});
+        VECTOR3 pos{};
+        if (terrain_) {
+            pos = terrain_->BasePosition(lng, lat);
+        } else {
+            const double c = std::cos(lat);
+            pos = Scale({c * std::cos(lng), std::sin(lat), c * std::sin(lng)}, activeRadius_);
+        }
+        bases_.push_back({i, base, pos, lng, lat});
     }
 }
 
@@ -443,7 +673,7 @@ void OrbiterScene::LoadBase(const SurfaceBase& base, const SceneFrame& frame)
     for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
         auto& v = mesh.vertices[i];
         auto pos = frame.ToGlobal({v.position[0], v.position[1], v.position[2]});
-        if (i < tileVertices) pos = terrain_->DrapeSurfaceTile(pos);
+        if (i < tileVertices && terrain_) pos = terrain_->DrapeSurfaceTile(pos);
         const auto normal = frame.Rotate({v.normal[0], v.normal[1], v.normal[2]});
         for (unsigned axis = 0; axis < 3; ++axis) {
             v.position[axis] = float(pos.data[axis]);
@@ -463,6 +693,7 @@ void OrbiterScene::LoadBase(const SurfaceBase& base, const SceneFrame& frame)
 bool OrbiterScene::UpdateBases(const VECTOR3& eye)
 {
     bool uploaded = false;
+    if (!terrain_) return false;
     for (auto& base : bases_) {
         // No elevation or mesh IO for distant bases. Hysteresis avoids repeatedly
         // rebuilding GPU resources when the camera hovers near the boundary.
@@ -768,10 +999,17 @@ void OrbiterScene::CloseWorld() noexcept
     vessels_.clear();
     draws_.clear();
     lastCapture_ = -1;
+    scene_.ForgetPanelTexture(&overlaySurface_);
+    overlayDirty_ = false;
+    colorKeys_.clear();
     scene_.ClearMesh();
     activeBody_ = nullptr;
+    activeName_.clear();
+    activeRadius_ = 1.0;
     terrain_ = nullptr;
     bodies_.clear();
+    stars_.clear();
+    starTex_ = {};
     distant_.clear();
 }
 
@@ -850,7 +1088,7 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         if (visual.pose.Vertices().empty()) continue;
         if (changed) scene_.SetShipPose(handle, visual.pose.Vertices());
         update.poseUploaded |= changed;
-        if (!vesselShadows) {
+        if (!vesselShadows || !terrain_) {
             if (!visual.shadow.empty()) {
                 visual.shadow.clear();
                 scene_.SetShadow(handle, visual.shadow);
@@ -867,7 +1105,37 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
         if ((pilotSeat || handle != focus_ || !oapiCameraInternal()) && eye.z + radius > 0 &&
             std::abs(eye.x * view.horizontal) <= eye.z + radius * std::hypot(1.0, view.horizontal) &&
             std::abs(eye.y * view.vertical) <= eye.z + radius * std::hypot(1.0, view.vertical)) {
-            draws_.push_back({handle, MakeUniform(frame, camera, sun, view.horizontal, view.vertical)});
+            auto uniform = MakeUniform(frame, camera, sun, view.horizontal, view.vertical);
+            float globalAmbient = 0.0f;
+#ifndef _WIN32
+            if (const auto* amb = static_cast<const oapi::UInt32*>(orbiter::production::RenderConfig(CFGPRM_AMBIENTLEVEL)))
+                globalAmbient = float(*amb) / 255.0f;
+#endif
+            double sunVis = 1.0, orbitalFill = 0.0;
+            if (activeBody_ && activeRadius_ > 0.0) {
+                VECTOR3 planetPos;
+                oapiGetGlobalPos(activeBody_, &planetPos);
+                const auto radial = Subtract(frame.origin, planetPos);
+                const auto toSun = Subtract(sun, frame.origin);
+                const double dist = std::sqrt(Dot(radial, radial));
+                const double sunDist = std::sqrt(Dot(toSun, toSun));
+                const auto star = oapiGetGbodyByIndex(0);
+                const double starRadius = star ? oapiGetSize(star) : 6.96e8;
+                if (dist > 0.0 && sunDist > 0.0) {
+                    const double zenithCos = Dot(radial, toSun) / (dist * sunDist);
+                    const double solarAngle = std::asin(std::min(1.0, starRadius / sunDist));
+                    if (sunDist >= dist - activeRadius_)
+                        sunVis = SolarVisibility(activeRadius_, dist, solarAngle, zenithCos);
+#ifndef _WIN32
+                    orbitalFill = orbiter::production::OrbitalVesselFill(activeRadius_, dist, zenithCos);
+#endif
+                }
+            }
+            uniform.lighting[0] = float(sunVis);
+            uniform.lighting[1] = std::max(globalAmbient, float(orbitalFill));
+            uniform.lighting[2] = globalAmbient;
+            uniform.lighting[3] = 0.0f;
+            draws_.push_back({handle, uniform});
         }
         if (handle == focus_) {
             const auto altitude = vessel->GetAltitude(ALTMODE_GROUND);
@@ -903,6 +1171,9 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
 bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, const std::vector<CockpitDisplay>& displays)
 {
     if (!width || !height) return true;
+    overlayWidth_ = width;
+    overlayHeight_ = height;
+    EnqueueOverlay(width, height);
     if (!worldOpen_) return scene_.Present({}, {}, {});
     const auto start = SDL_GetTicksNS();
     const auto focus = oapiGetFocusObject();
@@ -916,9 +1187,16 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
     MATRIX3 rotation;
     oapiCameraRotationMatrix(&rotation);
     camera.axes = Axes(rotation);
+    float globalAmbient = 0.0f;
+#ifndef _WIN32
+    if (const auto* amb = static_cast<const oapi::UInt32*>(orbiter::production::RenderConfig(CFGPRM_AMBIENTLEVEL)))
+        globalAmbient = float(*amb) / 255.0f;
+#endif
+    CelestialFrame celestial;
+    celestial.globalAmbient = globalAmbient;
     Uint64 reanchorTime = 0;
-    SelectBodies(camera.origin, width, height);
-    if (terrain_->NeedsReanchor(camera.origin)) {
+    SelectBodies(camera.origin, width, height, celestial, globalAmbient);
+    if (terrain_ && terrain_->NeedsReanchor(camera.origin)) {
         const auto beforeReanchor = SDL_GetTicksNS();
         terrain_->Reanchor(camera.origin);
         for (auto& base : bases_) {
@@ -928,11 +1206,69 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
         }
         reanchorTime = SDL_GetTicksNS() - beforeReanchor;
     }
-    const auto groundFrame = terrain_->Frame();
+    const auto groundFrame = terrain_ ? terrain_->Frame() : ObjectFrame(activeBody_);
     const auto beforeTerrain = SDL_GetTicksNS();
-    auto view = terrain_->View(width, height);
-    scene_.UpdateCloudDetail(view);
-    const auto tiles = terrain_->Update(view, height, scene_);
+    BodyView view;
+    TerrainUpdate tiles{};
+    if (terrain_) {
+        view = terrain_->View(width, height);
+        scene_.UpdateCloudDetail(view);
+        tiles = terrain_->Update(view, height, scene_);
+    } else {
+        view.body = activeBody_;
+        view.atmosphere = oapiPlanetHasAtmosphere(activeBody_);
+        view.camera.origin = groundFrame.ToLocal(camera.origin);
+        for (int i = 0; i < 3; ++i) view.camera.axes[i] = DirectionIn(groundFrame, camera.axes[i]);
+        view.ground = groundFrame;
+        const auto sun = groundFrame.ToLocal(SunPosition());
+        const double sunLen = std::sqrt(Dot(sun, sun));
+        view.sun = sunLen > 0.0 ? Scale(sun, 1.0 / sunLen) : VECTOR3{0, 1, 0};
+        view.radius = activeRadius_;
+        view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - activeRadius_;
+        view.vertical = 1.0 / std::tan(oapiCameraAperture());
+        view.horizontal = view.vertical * height / width;
+        PopulateAtmosphereView(activeBody_, activeName_, activeRadius_, view);
+    }
+    if (view.atmosphere) {
+        const double r = std::max(1.0, std::sqrt(Dot(view.camera.origin, view.camera.origin)));
+        const double sunElev = Dot(view.camera.origin, view.sun) / r;
+        const double daylight = std::clamp(5.0 * sunElev + 0.35, 0.0, 1.0);
+        const double scaleAlt = std::max(5000.0, view.atmColor[3] > 0.0f ? double(view.atmColor[3]) * 1000.0 : 11500.0);
+        celestial.skyBrightness = float(daylight * std::exp(-std::max(0.0, view.altitude) / scaleAlt));
+    }
+    celestial.directionUniform = MakeDirectionUniform(camera, view.horizontal, view.vertical, 1.5f, celestial.skyBrightness);
+    if (starTex_.width > 0) {
+        for (const auto star : stars_) {
+            VECTOR3 sPos;
+            oapiGetGlobalPos(star, &sPos);
+            const auto toSun = Subtract(sPos, camera.origin);
+            const double dist = std::sqrt(Dot(toSun, toSun));
+            const double zCam = Dot(toSun, camera.axes[2]);
+            if (zCam > 0.0 && dist > 1.0) {
+                const double targetDist = std::min(dist, 1.0e10);
+                const double distScale = targetDist / dist;
+                const double halfSize = 7.5 * oapiGetSize(star) * distScale;
+                const double cx = Dot(toSun, camera.axes[0]) * distScale;
+                const double cy = Dot(toSun, camera.axes[1]) * distScale;
+                const double cz = zCam * distScale;
+                const float x0 = float(cx - halfSize), x1 = float(cx + halfSize);
+                const float y0 = float(cy - halfSize), y1 = float(cy + halfSize);
+                const float z = float(std::max(0.2, cz));
+                const float sunAlpha = std::clamp(1.0f - 0.35f * celestial.skyBrightness, 0.35f, 1.0f);
+                SunBillboard sb;
+                sb.texture = &starTex_;
+                sb.vertices = {{
+                    {{x0, y1, z}, {sunAlpha, 1.0f, 1.0f}, {0.0f, 0.0f}},
+                    {{x1, y1, z}, {sunAlpha, 1.0f, 1.0f}, {1.0f, 0.0f}},
+                    {{x0, y0, z}, {sunAlpha, 1.0f, 1.0f}, {0.0f, 1.0f}},
+                    {{x1, y1, z}, {sunAlpha, 1.0f, 1.0f}, {1.0f, 0.0f}},
+                    {{x1, y0, z}, {sunAlpha, 1.0f, 1.0f}, {1.0f, 1.0f}},
+                    {{x0, y0, z}, {sunAlpha, 1.0f, 1.0f}, {0.0f, 1.0f}},
+                }};
+                celestial.suns.push_back(std::move(sb));
+            }
+        }
+    }
     const auto terrainTime = SDL_GetTicksNS() - beforeTerrain;
     const auto vessels = UpdateVessels(camera, groundFrame, view, height, vesselShadows, tiles.switched || reanchorTime, tiles.recentered, displays);
     const auto beforeBases = SDL_GetTicksNS();
@@ -947,8 +1283,12 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
             lastCapture_ = sample;
         }
     }
-    const bool presented = scene_.Present(draws_,
-        MakeUniform(groundFrame, camera, SunPosition(), view.horizontal, view.vertical), view, distant_, samplePath);
+    auto groundUniform = MakeUniform(groundFrame, camera, SunPosition(), view.horizontal, view.vertical);
+    groundUniform.lighting[0] = 1.0f;
+    groundUniform.lighting[1] = std::max(globalAmbient, 0.45f);
+    groundUniform.lighting[2] = globalAmbient;
+    groundUniform.lighting[3] = 0.0f;
+    const bool presented = scene_.Present(draws_, groundUniform, view, distant_, samplePath, celestial);
     if (frameTrace_.is_open()) {
         const auto milliseconds = [](Uint64 time) { return double(time) / 1000000; };
         const auto& timing = scene_.Timings();
@@ -957,10 +1297,10 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
                     << ',' << tiles.staged << ',' << tiles.imagery << ',' << tiles.switched << ',' << vessels.poseUploaded
                     << ',' << vessels.shadowDrawn << ',' << milliseconds(baseUploadTime) << ',' << scene_.ShadowMapUpdated()
                     << ',' << milliseconds(timing.acquireNS) << ',' << milliseconds(reanchorTime)
-                    << ',' << tiles.recentered << ',' << terrain_->VisibleCount() << ',' << terrain_->DetailCount()
+                    << ',' << tiles.recentered << ',' << (terrain_ ? terrain_->VisibleCount() : 0) << ',' << (terrain_ ? terrain_->DetailCount() : 0)
                     << ',' << milliseconds(timing.fenceNS) << ',' << milliseconds(timing.acquireNS - timing.fenceNS)
                     << ',' << milliseconds(timing.encodeNS) << ',' << milliseconds(timing.submitNS)
-                    << ',' << timing.terrainDraws << ',' << view.altitude << ',' << terrain_->LeafArea()
+                    << ',' << timing.terrainDraws << ',' << view.altitude << ',' << (terrain_ ? terrain_->LeafArea() : 0.0)
                     << ',' << draws_.size() << ",\"";
         if (focus) {
             for (const char* c = oapiGetVesselInterface(focus)->GetName(); *c; ++c) {

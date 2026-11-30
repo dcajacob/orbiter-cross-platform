@@ -27,17 +27,21 @@ struct TerrainProfile {
     double objectSunIntensity = 1.2;
 
     static std::optional<TerrainProfile> Load(const production::ResourceResolver* configs,
-        const production::ResourceResolver* program)
+        const production::ResourceResolver* program, const std::string& bodyName = "Earth")
     {
         if (!configs) return std::nullopt;
         int atmoQuality = 1;
         double intensity = 1.2;
-        char filename[512] = "Earth.atm.cfg";
+        char filename[512] = {};
         if (program && program->Contains("D3D9Client.cfg")) {
             std::ifstream options(program->Resolve("D3D9Client.cfg"));
-            GetItemString(options, "EarthAtmoCfg", filename);
+            if (bodyName == "Earth") GetItemString(options, "EarthAtmoCfg", filename);
             GetItemInt(options, "AtmoQuality", atmoQuality);
             GetItemReal(options, "GFXSunIntensity", intensity);
+        }
+        if (!filename[0]) {
+            const std::string fallback = bodyName + ".atm.cfg";
+            std::snprintf(filename, sizeof(filename), "%s", fallback.c_str());
         }
         try {
             const auto name = "GC/" + production::ResourceResolver::Normalize(filename);
@@ -59,7 +63,11 @@ struct TerrainProfile {
     static std::optional<TerrainProfile> Read(std::istream& file)
     {
         char shader[512]{};
-        if (GetItemString(file, "Shader", shader) && production::CompareText(shader, "Earth") &&
+        if (GetItemString(file, "Shader", shader) &&
+            production::CompareText(shader, "Earth") &&
+            production::CompareText(shader, "Mars") &&
+            production::CompareText(shader, "Moon") &&
+            production::CompareText(shader, "Giant") &&
             production::CompareText(shader, "Auto")) return {};
 
         TerrainProfile profile{};

@@ -675,16 +675,29 @@ NativeRenderContext& GetNativeRenderContext()
 const void* RenderConfig(oapi::UInt32 id) {return GetNativeRenderContext().configuration->GetParam(id);}
 bool RenderTexturePath(const char* name,char* path,bool planet)
 {
+    return RenderTexturePath(name,path,planet,256);
+}
+bool RenderTexturePath(const char* name,char* path,bool planet,std::size_t capacity)
+{
+    if(!path || !capacity) return false;
     const auto* resources=planet?GetNativeRenderContext().planetTextures:GetNativeRenderContext().textures;
     if(!resources) throw std::logic_error("Native texture resources are unbound");
     std::filesystem::path result;
-    if(!planet && GetNativeRenderContext().highTextures && GetNativeRenderContext().highTextures->Contains(name)) {result=GetNativeRenderContext().highTextures->Resolve(name);const auto text=result.string();if(text.size()>=256)throw std::runtime_error("Texture path too long");std::strcpy(path,text.c_str());return true;}
+    if(!planet && GetNativeRenderContext().highTextures && GetNativeRenderContext().highTextures->Contains(name)) {
+        result=GetNativeRenderContext().highTextures->Resolve(name);
+        const auto text=result.string();
+        if(text.size()>=capacity)throw std::runtime_error("Texture path too long");
+        std::strcpy(path,text.c_str());
+        return true;
+    }
     if(resources->Contains(name)) result=resources->Resolve(name);
     else if(resources->ContainsDirectory(name)) result=resources->ResolveDirectory(name);
     else if(planet) result=resources->Root()/ResourceResolver::Normalize(name);
     else return false;
-    const auto text=result.string();if(text.size()>=256) throw std::runtime_error("Renderer asset path exceeds its buffer contract");
-    std::strcpy(path,text.c_str());return true;
+    const auto text=result.string();
+    if(text.size()>=capacity) throw std::runtime_error("Renderer asset path exceeds its buffer contract");
+    std::strcpy(path,text.c_str());
+    return true;
 }
 void RenderRegisterVisual(OBJHANDLE object,VISHANDLE visual) {static_cast<Body*>(object)->RegisterVisual(visual);}
 void RenderUnregisterVisual(OBJHANDLE object) {static_cast<Body*>(object)->UnregisterVisual();}

@@ -15,7 +15,7 @@ else()
     find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
     set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
-set(shader_sources Ship.vert Ship.frag Earth.frag Sky.vert Sky.frag Terrain.frag BaseDepth.vert BaseDepth.frag Panel.vert Panel.frag)
+set(shader_sources Ship.vert Ship.frag Earth.frag Sky.vert Sky.frag Terrain.frag BaseDepth.vert BaseDepth.frag Panel.vert Panel.frag Star.vert Star.frag Ring.frag)
 if(NOT WIN32)
     list(APPEND shader_sources Effect.vert Effect.frag)
 endif()
@@ -42,7 +42,7 @@ add_custom_command(OUTPUT "${shader_header}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
     DEPENDS ${shader_objects} EmbedShaders.cmake
     VERBATIM)
-add_library(VulkanClient MODULE CockpitSketchpad.cpp Panel.cpp PanelGeometry.cpp TextureData.cpp CloudMap.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
+add_library(VulkanClient MODULE CockpitSketchpad.cpp LegacyBodies.cpp Panel.cpp PanelGeometry.cpp TextureData.cpp CloudMap.cpp VulkanScene.cpp OrbiterScene.cpp RunwayTerrain.cpp VesselPose.cpp "${shader_header}")
 target_compile_features(VulkanClient PRIVATE cxx_std_17)
 target_include_directories(VulkanClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(VulkanClient PRIVATE SDL3::SDL3 Threads::Threads)
@@ -88,7 +88,7 @@ else()
     if(NOT EXISTS "${ORBITER_ENGINE_BUILD}/native-sdk/OrbiterNativeBuild.h")
         message(FATAL_ERROR "Configure against the matching native production SDK build")
     endif()
-    target_sources(VulkanClient PRIVATE LinuxClient.cpp "${ORBITER_VULKAN_SOURCE_ROOT}/Src/Orbiter/Production/FlightEffects.cpp")
+    target_sources(VulkanClient PRIVATE LinuxClient.cpp NativeInstrumentTarget.cpp "${ORBITER_VULKAN_SOURCE_ROOT}/Src/Orbiter/Production/FlightEffects.cpp")
     target_compile_definitions(VulkanClient PRIVATE ORBITER_PRODUCTION_SHARED
         ORBITER_NATIVE_BUILD_CONFIGURATION="$<CONFIG>")
     target_include_directories(VulkanClient PRIVATE
@@ -96,6 +96,7 @@ else()
         "${ORBITER_VULKAN_SOURCE_ROOT}/Orbitersdk/include"
         "${ORBITER_ENGINE_BUILD}/native-sdk")
     target_link_libraries(VulkanClient PRIVATE
+        ${CMAKE_DL_LIBS}
         "${ORBITER_ENGINE_BUILD}/liborbiter_production_vessels.so"
         "${ORBITER_ENGINE_BUILD}/liborbiter_production_boundary.so")
     target_link_options(VulkanClient PRIVATE -Wl,--no-undefined)

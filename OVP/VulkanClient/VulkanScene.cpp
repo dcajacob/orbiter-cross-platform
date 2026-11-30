@@ -175,6 +175,44 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     sky.target_info.depth_stencil_format = depthFormat_;
     sky_ = SDL_CreateGPUGraphicsPipeline(device_, &sky);
     Require(sky_ != nullptr, "Create Vulkan atmosphere pipeline");
+    const auto starVertex = shader(Star_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    const auto starFragment = shader(Star_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    {
+        SDL_GPUVertexBufferDescription starBuf{};
+        starBuf.pitch = sizeof(Vertex);
+        const SDL_GPUVertexAttribute starAttr[] = {
+            {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)},
+            {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)},
+            {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)}
+        };
+        SDL_GPUColorTargetDescription starColor{};
+        starColor.format = colorFormat;
+        starColor.blend_state.enable_blend = true;
+        starColor.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        starColor.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        starColor.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        starColor.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        starColor.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        starColor.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo starInfo{};
+        starInfo.multisample_state.sample_count = samples_;
+        starInfo.vertex_shader = starVertex.get();
+        starInfo.fragment_shader = starFragment.get();
+        starInfo.vertex_input_state = {&starBuf, 1, starAttr, 3};
+        starInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_POINTLIST;
+        starInfo.depth_stencil_state.enable_depth_test = true;
+        starInfo.depth_stencil_state.enable_depth_write = false;
+        starInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        starInfo.target_info.color_target_descriptions = &starColor;
+        starInfo.target_info.num_color_targets = 1;
+        starInfo.target_info.has_depth_stencil_target = true;
+        starInfo.target_info.depth_stencil_format = depthFormat_;
+        starPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &starInfo);
+        Require(starPipeline_ != nullptr, "Create Vulkan celestial star pipeline");
+    }
+    const auto ringFragment = shader(Ring_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    ringPipeline_ = CreatePipeline(vertex.get(), ringFragment.get(), DrawPass::Translucent, true);
+    spherePipeline_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Opaque, true);
     opaque_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Opaque);
     mfd_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::CockpitMfd);
     hud_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::CockpitHud);
@@ -213,7 +251,7 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     SceneLog(std::string("Vulkan device: ") + name);
 }
 
-SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUShader* fragment, DrawPass kind)
+SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUShader* fragment, DrawPass kind, bool doubleSided)
 {
     const bool decal = kind == DrawPass::Pavement || kind == DrawPass::PavementShadow;
     const bool projected = kind == DrawPass::GroundShadow || kind == DrawPass::PavementShadow;
@@ -246,7 +284,7 @@ SDL_GPUGraphicsPipeline* Scene::CreatePipeline(SDL_GPUShader* vertex, SDL_GPUSha
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     // Stock ship panels supply separate front and back faces at the same positions.
     const bool ship = kind == DrawPass::Opaque || kind == DrawPass::Translucent;
-    info.rasterizer_state.cull_mode = ship ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
+    info.rasterizer_state.cull_mode = (ship && !doubleSided) ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE;
     info.depth_stencil_state.enable_depth_test = true;
     info.depth_stencil_state.enable_depth_write = !blend || kind == DrawPass::Pavement;
@@ -400,6 +438,48 @@ SDL_GPUTexture* Scene::UploadTexture(const TextureData& texture, bool completeMi
     }
     SDL_ReleaseGPUTexture(device_, image);
     return chain;
+}
+
+void Scene::SetStars(const std::vector<Vertex>& stars)
+{
+    if (!device_) return;
+    if (starsBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, starsBuffer_);
+        starsBuffer_ = nullptr;
+    }
+    starCount_ = 0;
+    if (stars.empty()) return;
+    starsBuffer_ = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, stars.data(), stars.size() * sizeof(Vertex));
+    starCount_ = unsigned(stars.size());
+}
+
+void Scene::SetLegacyBody(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!device_ || mesh.indices.empty()) return;
+    auto& gpu = legacyBodies_[handle];
+    Release(gpu);
+    UploadMesh(mesh, gpu, false);
+}
+
+void Scene::SetPlanetaryRing(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!device_ || mesh.indices.empty()) return;
+    auto& gpu = planetaryRings_[handle];
+    Release(gpu);
+    UploadMesh(mesh, gpu, false);
+}
+
+void Scene::RemoveLegacyBody(OBJHANDLE handle) noexcept
+{
+    if (!device_) return;
+    if (auto it = legacyBodies_.find(handle); it != legacyBodies_.end()) {
+        Release(it->second);
+        legacyBodies_.erase(it);
+    }
+    if (auto it = planetaryRings_.find(handle); it != planetaryRings_.end()) {
+        Release(it->second);
+        planetaryRings_.erase(it);
+    }
 }
 
 void Scene::SetShip(OBJHANDLE handle, const SceneMesh& mesh)
@@ -730,22 +810,25 @@ void Scene::DrawGroundShadows(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* com
         const SDL_GPUTextureSamplerBinding map{caster.shadowMap, shadowSampler_};
         SDL_BindGPUGraphicsPipeline(pass, groundShadow_);
         SDL_BindGPUFragmentSamplers(pass, 1, &map, 1);
-        for (const auto& tile : terrainTiles_.at(view.body)) {
-            const auto& patch = tile.second;
-            if (!patch.inView) continue;
-            auto uniform = patch.uniform;
-            const auto offset = view.ground.ToLocal(patch.origin);
-            for (int row = 0; row < 4; ++row) {
-                const auto& m = ground.shadowTransform;
-                const auto axis = view.ground.Rotate({m[row], m[4+row], m[8+row]});
-                uniform.shadowTransform[row] = float(axis.x);
-                uniform.shadowTransform[4+row] = float(axis.y);
-                uniform.shadowTransform[8+row] = float(axis.z);
-                uniform.shadowTransform[12+row] = float(m[12+row] + m[row]*offset.x + m[4+row]*offset.y + m[8+row]*offset.z);
+        const auto tilesIt = terrainTiles_.find(view.body);
+        if (tilesIt != terrainTiles_.end()) {
+            for (const auto& tile : tilesIt->second) {
+                const auto& patch = tile.second;
+                if (!patch.inView) continue;
+                auto uniform = patch.uniform;
+                const auto offset = view.ground.ToLocal(patch.origin);
+                for (int row = 0; row < 4; ++row) {
+                    const auto& m = ground.shadowTransform;
+                    const auto axis = view.ground.Rotate({m[row], m[4+row], m[8+row]});
+                    uniform.shadowTransform[row] = float(axis.x);
+                    uniform.shadowTransform[4+row] = float(axis.y);
+                    uniform.shadowTransform[8+row] = float(axis.z);
+                    uniform.shadowTransform[12+row] = float(m[12+row] + m[row]*offset.x + m[4+row]*offset.y + m[8+row]*offset.z);
+                }
+                if (!patch.bounds.InShadowFootprint(uniform.shadowTransform)) continue;
+                SDL_PushGPUVertexUniformData(commands, 0, &uniform, sizeof(uniform));
+                DrawTile(pass, patch);
             }
-            if (!patch.bounds.InShadowFootprint(uniform.shadowTransform)) continue;
-            SDL_PushGPUVertexUniformData(commands, 0, &uniform, sizeof(uniform));
-            DrawTile(pass, patch);
         }
         SDL_PushGPUVertexUniformData(commands, 0, &ground, sizeof(ground));
         SDL_BindGPUGraphicsPipeline(pass, pavementShadow_);
@@ -796,7 +879,7 @@ void Scene::ShutdownGui() {}
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; };
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; std::array<float,4> scatter, airColor; };
 AirUniform Atmosphere(const BodyView& view)
 {
     AirUniform air{};
@@ -814,6 +897,8 @@ AirUniform Atmosphere(const BodyView& view)
     air.clouds[3] = float(view.cloudShadow);
     air.cloudWindow = view.cloudWindow;
     air.orbital = view.orbital;
+    air.scatter = view.atmScatter;
+    air.airColor = view.atmColor;
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
@@ -856,13 +941,35 @@ void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands,
     }
 }
 
-bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view, const std::vector<BodyView>& distant, const std::filesystem::path& sample)
+bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground, const BodyView& view, const std::vector<BodyView>& distant, const std::filesystem::path& sample, const CelestialFrame& celestial)
 {
     timings_ = {};
     mapUpdated_ = false;
     // Record transfers and dependent draws in submission order. SDL tracks
     // the resources referenced by the command buffer until execution finishes.
     PreparePanel();
+    if (dotsBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, dotsBuffer_);
+        dotsBuffer_ = nullptr;
+    }
+    if (!celestial.dots.empty()) {
+        dotsBuffer_ = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, celestial.dots.data(),
+            celestial.dots.size() * sizeof(Vertex));
+    }
+    if (sunBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, sunBuffer_);
+        sunBuffer_ = nullptr;
+    }
+    if (!celestial.suns.empty()) {
+        std::vector<Vertex> sunVerts;
+        sunVerts.reserve(celestial.suns.size() * 6);
+        for (const auto& s : celestial.suns) {
+            sunVerts.insert(sunVerts.end(), s.vertices.begin(), s.vertices.end());
+            if (s.texture) PanelTextureFor(s.texture);
+        }
+        sunBuffer_ = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, sunVerts.data(),
+            sunVerts.size() * sizeof(Vertex));
+    }
 #ifndef _WIN32
     if (effectsBuffer_) SDL_ReleaseGPUBuffer(device_,effectsBuffer_);
     effectsBuffer_ = nullptr;
@@ -911,7 +1018,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     if (!back) return SDL_SubmitGPUCommandBuffer(commands);
     ResizeDepth(width, height);
 
-    const bool capture = (!capture_.empty() || !sample.empty()) && !ships_.empty();
+    const bool capture = (!capture_.empty() || !sample.empty()) && (!ships_.empty() || !legacyBodies_.empty());
     SDL_GPUTexture* frame = back;
     if (capture) {
         SDL_GPUTextureCreateInfo info{};
@@ -929,7 +1036,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     }
     SDL_GPUColorTargetInfo color{};
     color.texture = frame;
-    color.clear_color = {0.42f, 0.61f, 0.80f, 1.0f};
+    color.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
     if (sceneColor_) {
@@ -949,7 +1056,18 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     for (auto& entry : bases_) PrepareBaseShadow(commands, entry.second, surface);
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
     for (const auto& body : distant) DrawTerrain(pass, commands, body);
-    if (view.body) DrawTerrain(pass, commands, view);
+    if (view.body && terrainTiles_.find(view.body) != terrainTiles_.end()) DrawTerrain(pass, commands, view);
+    if (!celestial.legacyBodies.empty()) {
+        const auto noLights = localLights_.ForReceiver(ground.projection);
+        SDL_BindGPUGraphicsPipeline(pass, spherePipeline_);
+        SDL_PushGPUFragmentUniformData(commands, 1, &noLights, sizeof(noLights));
+        for (const auto& body : celestial.legacyBodies) {
+            const auto it = legacyBodies_.find(body.handle);
+            if (it == legacyBodies_.end()) continue;
+            SDL_PushGPUVertexUniformData(commands, 0, &body.uniform, sizeof(body.uniform));
+            DrawMesh(pass, commands, it->second, DrawPass::Opaque);
+        }
+    }
     const auto air = Atmosphere(view);
     SDL_BindGPUGraphicsPipeline(pass, pavement_);
     SDL_PushGPUVertexUniformData(commands, 0, &surface, sizeof(surface));
@@ -990,10 +1108,70 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         }
         if (kind == DrawPass::Opaque) {
             // The sky supplies the background for translucent vessel materials.
-            SDL_BindGPUGraphicsPipeline(pass, sky_);
-            BindCloudMap(pass, view.body, 0, view.orbital.parameters[0]>0);
-            SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
-            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            if (view.body) {
+                SDL_BindGPUGraphicsPipeline(pass, sky_);
+                BindCloudMap(pass, view.body, 0, view.orbital.parameters[0]>0);
+                SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
+                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            }
+            if ((starsBuffer_ && starCount_) || (dotsBuffer_ && !celestial.dots.empty())) {
+                SDL_BindGPUGraphicsPipeline(pass, starPipeline_);
+                if (starsBuffer_ && starCount_) {
+                    auto u = celestial.directionUniform;
+                    u.eye[3] = 1.5f;
+                    SDL_PushGPUVertexUniformData(commands, 0, &u, sizeof(u));
+                    const SDL_GPUBufferBinding buf{starsBuffer_, 0};
+                    SDL_BindGPUVertexBuffers(pass, 0, &buf, 1);
+                    SDL_DrawGPUPrimitives(pass, starCount_, 1, 0, 0);
+                }
+                if (dotsBuffer_ && !celestial.dots.empty()) {
+                    auto u = celestial.directionUniform;
+                    u.eye[3] = 2.5f;
+                    SDL_PushGPUVertexUniformData(commands, 0, &u, sizeof(u));
+                    const SDL_GPUBufferBinding buf{dotsBuffer_, 0};
+                    SDL_BindGPUVertexBuffers(pass, 0, &buf, 1);
+                    SDL_DrawGPUPrimitives(pass, unsigned(celestial.dots.size()), 1, 0, 0);
+                }
+            }
+            if (sunBuffer_ && !celestial.suns.empty()) {
+                SDL_BindGPUGraphicsPipeline(pass, effectsAdd_);
+                const SDL_GPUBufferBinding buf{sunBuffer_, 0};
+                SDL_BindGPUVertexBuffers(pass, 0, &buf, 1);
+                const float projection[4]{float(view.horizontal), float(view.vertical)};
+                SDL_PushGPUVertexUniformData(commands, 0, projection, sizeof(projection));
+                Uint32 firstVertex = 0;
+                for (const auto& sb : celestial.suns) {
+                    if (sb.texture) {
+                        const auto it = panelTextures_.find(sb.texture);
+                        if (it != panelTextures_.end() && it->second.gpu) {
+                            const SDL_GPUTextureSamplerBinding binding{it->second.gpu, terrainSampler_};
+                            SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+                            SDL_DrawGPUPrimitives(pass, 6, 1, firstVertex, 0);
+                        }
+                    }
+                    firstVertex += 6;
+                }
+            }
+            if (!celestial.rings.empty()) {
+                SDL_BindGPUGraphicsPipeline(pass, ringPipeline_);
+                for (const auto& ring : celestial.rings) {
+                    const auto it = planetaryRings_.find(ring.handle);
+                    if (it == planetaryRings_.end() || it->second.groups.empty()) continue;
+                    const auto& mesh = it->second;
+                    SDL_PushGPUVertexUniformData(commands, 0, &ring.uniform, sizeof(ring.uniform));
+                    const SDL_GPUBufferBinding vertex{mesh.vertices, 0};
+                    const SDL_GPUBufferBinding index{mesh.indices, 0};
+                    SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
+                    SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                    const auto& group = mesh.groups.front();
+                    const SDL_GPUTextureSamplerBinding binding{mesh.textures.at(group.textureIndex), terrainSampler_};
+                    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+                    auto mat = group.material;
+                    mat.ambient[0] = celestial.globalAmbient;
+                    SDL_PushGPUFragmentUniformData(commands, 0, &mat, sizeof(mat));
+                    SDL_DrawGPUIndexedPrimitives(pass, group.indexCount, 1, group.firstIndex, 0, 0);
+                }
+            }
         }
     }
 #ifndef _WIN32
@@ -1102,6 +1280,21 @@ void Scene::ClearMesh() noexcept
     ClearPanel();
     ClearGround();
     while (!ships_.empty()) RemoveShip(ships_.begin()->first);
+    while (!legacyBodies_.empty()) RemoveLegacyBody(legacyBodies_.begin()->first);
+    while (!planetaryRings_.empty()) RemoveLegacyBody(planetaryRings_.begin()->first);
+    if (starsBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, starsBuffer_);
+        starsBuffer_ = nullptr;
+    }
+    starCount_ = 0;
+    if (dotsBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, dotsBuffer_);
+        dotsBuffer_ = nullptr;
+    }
+    if (sunBuffer_) {
+        SDL_ReleaseGPUBuffer(device_, sunBuffer_);
+        sunBuffer_ = nullptr;
+    }
     for (const auto& entry : cloudMaps_) {
         SDL_ReleaseGPUTexture(device_, entry.second.global);
         if (entry.second.detail) SDL_ReleaseGPUTexture(device_, entry.second.detail);
@@ -1199,6 +1392,10 @@ void Scene::Close() noexcept
     shadowMapPipeline_ = groundShadow_ = pavementShadow_ = pavement_ = nullptr;
     if (sky_) SDL_ReleaseGPUGraphicsPipeline(device_, sky_);
     sky_ = nullptr;
+    if (starPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, starPipeline_);
+    if (ringPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, ringPipeline_);
+    if (spherePipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, spherePipeline_);
+    starPipeline_ = ringPipeline_ = spherePipeline_ = nullptr;
     if (terrain_) SDL_ReleaseGPUGraphicsPipeline(device_, terrain_);
     if (opaque_) SDL_ReleaseGPUGraphicsPipeline(device_, opaque_);
     if (mfd_) SDL_ReleaseGPUGraphicsPipeline(device_, mfd_);

@@ -112,13 +112,16 @@ struct Program {
 constexpr float identity[] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 constexpr Color white{1,1,1,1}, black{0,0,0,0};
 
-DWORD SkyBackground(const EarthView& earth)
+DWORD SkyBackground(const EarthView& earth, const Color& tint, double scaleAltMeters)
 {
     if (!earth.atmosphere) return D3DCOLOR_XRGB(0,0,0);
     const auto up = Scale(earth.camera.origin, 1.0 / std::max(1., std::sqrt(Dot(earth.camera.origin, earth.camera.origin))));
     const auto daylight = std::clamp(6.0 * Dot(up, earth.sun) + 0.3, 0.0, 1.0);
-    const auto sky = daylight * std::exp(-std::max(0.0, earth.altitude) / 11500.0);
-    return D3DCOLOR_XRGB(int(117 * sky), int(172 * sky), int(220 * sky));
+    const auto sky = daylight * std::exp(-std::max(0.0, earth.altitude) / std::max(1000.0, scaleAltMeters));
+    return D3DCOLOR_XRGB(
+        std::clamp(int(std::lround(255.0 * tint[0] * sky)), 0, 255),
+        std::clamp(int(std::lround(255.0 * tint[1] * sky)), 0, 255),
+        std::clamp(int(std::lround(255.0 * tint[2] * sky)), 0, 255));
 }
 
 D3DFORMAT Format(const TextureData& image)
@@ -156,7 +159,12 @@ struct Scene::Device {
     Com<IDirect3DDevice9> gpu;
     D3DPRESENT_PARAMETERS presentation{};
     Com<IDirect3DVertexDeclaration9> layout;
-    Program orbitSky, daySky, plumes, panel, cockpit, vessel, vesselCloud, base, planet, clouds, shadow, earthTerrain;
+    Program orbitSky, daySky, plumes, stars, rings, panel, cockpit, vessel, vesselCloud, base, planet, clouds, shadow, earthTerrain;
+    Com<IDirect3DVertexBuffer9> starVertices;
+    unsigned starCount = 0;
+    std::map<OBJHANDLE, Mesh> legacyBodies, planetaryRings;
+    Color skyTint{117.f / 255.f, 172.f / 255.f, 220.f / 255.f, 1.f};
+    double skyScaleAlt = 11500.0;
     std::optional<TerrainProfile> terrainProfile;
     TerrainProfile::Constants airConstants{};
     int environmentMode = 1, environmentSize = 256, environmentFaces = 1, enableGlass = 1;
@@ -257,6 +265,8 @@ struct Scene::Device {
         orbitSky = Effect(OrbitSkyVS,OrbitSkyPS);
         daySky = Effect(OrbitSkyVS,DaySkyPS);
         plumes = Effect(PlumeVS,PlumePS);
+        stars = Effect(StarVS,StarPS);
+        rings = Effect(RingVS,RingPS);
         panel = Effect(BasicVS, PanelTechPS);
         cockpit = Effect(BasicVS, CockpitPS);
         vessel = Effect(FAST_VS, VesselPS);
@@ -369,7 +379,7 @@ struct Scene::Device {
     {
         planetBody = &earth;
         const auto& context = production::GetNativeRenderContext();
-        terrainProfile = earth.AtmParams() ? TerrainProfile::Load(context.configurationFiles, context.programFiles)
+        terrainProfile = earth.AtmParams() ? TerrainProfile::Load(context.configurationFiles, context.programFiles, earth.Name())
                                            : std::nullopt;
         const double minElevation = *static_cast<const double*>(earth.GetParam(OBJPRM_PLANET_MINELEVATION));
         const double maxElevation = *static_cast<const double*>(earth.GetParam(OBJPRM_PLANET_MAXELEVATION));
@@ -380,9 +390,21 @@ struct Scene::Device {
             landViewGrid = {float(minElevation), float(maxElevation - minElevation),
                 terrainProfile->highQuality ? 128.f : 72.f, terrainProfile->highQuality ? 8.f : 6.f};
         }
-        SceneLog(terrainProfile ? "Earth terrain: atmospheric shading profile loaded" :
-                                 "Earth terrain: using legacy surface lighting");
+        SceneLog(std::string(earth.Name()) + (terrainProfile ? " terrain: atmospheric shading profile loaded" :
+                                                               " terrain: using legacy surface lighting"));
         const auto* atm = earth.AtmParams();
+        if (std::strcmp(earth.Name(), "Earth") == 0) {
+            skyTint = {117.f / 255.f, 172.f / 255.f, 220.f / 255.f, 1.f};
+            skyScaleAlt = 11500.0;
+        } else if (atm) {
+            const auto* haze = static_cast<const VECTOR3*>(earth.GetParam(OBJPRM_PLANET_HAZECOLOUR));
+            const VECTOR3 c = haze ? Scale(Add(atm->color0, *haze), 0.5) : VECTOR3{atm->color0.x, atm->color0.y, atm->color0.z};
+            skyTint = {float(std::clamp(c.x, 0.0, 1.0)), float(std::clamp(c.y, 0.0, 1.0)), float(std::clamp(c.z, 0.0, 1.0)), 1.f};
+            skyScaleAlt = atm->horizonalt > 0.0 ? std::max(5000.0, atm->horizonalt * 0.2) : 11500.0;
+        } else {
+            skyTint = black;
+            skyScaleAlt = 11500.0;
+        }
         const float density = atm ? float(std::log1p(atm->rho0)) : 0;
         const auto* star = static_cast<const Body*>(oapiGetGbodyByIndex(0));
         starRadius = star->Size();
@@ -616,7 +638,9 @@ struct Scene::Device {
         } else {
             Use(planet);
         }
-        return DrawTiles(terrainTiles.at(planetBody), earth, terrainProfile.has_value(), local);
+        const auto tilesIt = terrainTiles.find(planetBody);
+        if (tilesIt == terrainTiles.end()) return 0;
+        return DrawTiles(tilesIt->second, earth, terrainProfile.has_value(), local);
     }
 
     void DrawReflectionTerrain(const EarthView& view)
@@ -1055,7 +1079,7 @@ struct Scene::Device {
             Check(gpu->SetRenderTarget(0,face),"Set environment target");
             Check(gpu->SetDepthStencilSurface(environmentDepth.get()),"Set environment depth");
             Check(gpu->Clear(0,nullptr,D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL,
-                terrainProfile ? D3DCOLOR_XRGB(0,0,0) : SkyBackground(view),0,0),"Clear environment face");
+                terrainProfile ? D3DCOLOR_XRGB(0,0,0) : SkyBackground(view, skyTint, skyScaleAlt),0,0),"Clear environment face");
             view.camera.axes = {crossp(up[ship.face],forward[ship.face]),up[ship.face],forward[ship.face]};
             DrawEnvironmentSky(ship.sky,ship.face,view);
             DrawReflectionTerrain(view);
@@ -1098,8 +1122,83 @@ struct Scene::Device {
         gpu->SetSamplerState(EnvironmentSampler,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     }
 
+    void DrawCelestialOverlays(const CelestialFrame& celestial, const EarthView& earth)
+    {
+        if (starCount || !celestial.dots.empty()) {
+            Use(stars);
+            gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            gpu->SetRenderState(D3DRS_ZENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            gpu->SetVertexShaderConstantF(4, celestial.directionUniform.projection, 4);
+            if (starCount && starVertices) {
+                const float pointSize = 1.5f;
+                const Color opts{celestial.skyBrightness, pointSize, 0.f, 0.f};
+                gpu->SetVertexShaderConstantF(15, opts.data(), 1);
+                gpu->SetRenderState(D3DRS_POINTSIZE, *reinterpret_cast<const DWORD*>(&pointSize));
+                Check(gpu->SetStreamSource(0, starVertices.get(), 0, sizeof(Vertex)), "Bind D3D9 stars");
+                Check(gpu->DrawPrimitive(D3DPT_POINTLIST, 0, starCount), "Draw D3D9 stars");
+            }
+            if (!celestial.dots.empty()) {
+                const float pointSize = 2.5f;
+                const Color opts{celestial.skyBrightness, pointSize, 0.f, 0.f};
+                gpu->SetVertexShaderConstantF(15, opts.data(), 1);
+                gpu->SetRenderState(D3DRS_POINTSIZE, *reinterpret_cast<const DWORD*>(&pointSize));
+                Check(gpu->DrawPrimitiveUP(D3DPT_POINTLIST, unsigned(celestial.dots.size()),
+                    celestial.dots.data(), sizeof(Vertex)), "Draw D3D9 planet dots");
+            }
+        }
+        if (!celestial.suns.empty()) {
+            Use(plumes);
+            const float projection[4]{float(earth.horizontal), float(earth.vertical), 0.f, 0.f};
+            gpu->SetVertexShaderConstantF(40, projection, 1);
+            gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            gpu->SetRenderState(D3DRS_ZENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            for (const auto& sb : celestial.suns) {
+                if (!sb.texture) continue;
+                gpu->SetTexture(0, PanelTexture(sb.texture));
+                Check(gpu->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, sb.vertices.data(), sizeof(Vertex)), "Draw D3D9 Sun");
+            }
+        }
+        if (!celestial.rings.empty()) {
+            Use(rings);
+            gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            gpu->SetRenderState(D3DRS_ZENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            const Color amb{celestial.globalAmbient, 0.f, 0.f, 0.f};
+            gpu->SetPixelShaderConstantF(18, amb.data(), 1);
+            for (const auto& r : celestial.rings) {
+                const auto it = planetaryRings.find(r.handle);
+                if (it == planetaryRings.end() || !it->second.vertices || it->second.groups.empty()) continue;
+                Camera(r.uniform);
+                BindVertexData(it->second, it->second.vertices.get());
+                const auto& group = it->second.groups.front();
+                auto* texture = it->second.textures.at(group.textureIndex).get();
+                gpu->SetTexture(0, texture ? texture : whiteTexture.get());
+                Check(gpu->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, it->second.vertexCount,
+                    group.firstIndex, group.indexCount / 3), "Draw D3D9 planetary ring");
+            }
+        }
+        gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        gpu->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    }
+
     void DrawWorld(const std::vector<VesselDraw>& visibleShips, const SceneUniform& ground,
-        const EarthView& earth, unsigned height)
+        const EarthView& earth, unsigned height, const CelestialFrame& celestial)
     {
         const Color reflectionOptions{float(environmentMode > 0),float(enableGlass > 0),0,0};
         gpu->SetPixelShaderConstantF(57,reflectionOptions.data(),1);
@@ -1108,6 +1207,28 @@ struct Scene::Device {
             VECTOR3 position;
             oapiGetGlobalPos(draw.handle,&position);
             UpdateEnvironment(ships.at(draw.handle),planetFrame.ToLocal(position),earth);
+        }
+        if (!celestial.legacyBodies.empty()) {
+            Use(vessel);
+            gpu->SetRenderState(D3DRS_ZENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+            gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+            gpu->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            Constants(11, white);
+            Constants(12, black);
+            Constants(9, white);
+            Constants(10, {celestial.globalAmbient, celestial.globalAmbient, celestial.globalAmbient, 1.f});
+            gpu->SetPixelShaderConstantF(52, black.data(), 1);
+            gpu->SetPixelShaderConstantF(54, black.data(), 1);
+            for (const auto& body : celestial.legacyBodies) {
+                const auto it = legacyBodies.find(body.handle);
+                if (it == legacyBodies.end()) continue;
+                Camera(body.uniform);
+                BindLights(body.uniform, false);
+                Draw(it->second, DrawPass::Opaque);
+            }
         }
         Camera(ground);
         BindLights(ground, true);
@@ -1156,6 +1277,7 @@ struct Scene::Device {
             SetMinification(anisotropy);
         };
         drawObjects(DrawPass::Opaque,-1);
+        DrawCelestialOverlays(celestial, earth);
         const auto view = cloudLayer.RotatedView(earth);
         bool pending = false;
         if (PrepareClouds(cloudTiles, cloudLayer.Visible(view,height), view.radius, pending)) {
@@ -1194,6 +1316,9 @@ struct Scene::Device {
         Use(panel);
         gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
         gpu->SetRenderState(D3DRS_ZENABLE, FALSE);
+        gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
         gpu->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
         gpu->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
         gpu->SetVertexShaderConstantF(0, identity, 4);
@@ -1210,6 +1335,9 @@ struct Scene::Device {
             Check(gpu->DrawPrimitiveUP(D3DPT_TRIANGLELIST, batch.count / 3, vertices.data()+batch.first,
                 sizeof(Vertex)), "Draw instrument panel");
         }
+        gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        gpu->SetRenderState(D3DRS_ZENABLE, TRUE);
+        gpu->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
     }
 
     void Capture(const std::filesystem::path& filename)
@@ -1265,15 +1393,46 @@ void Scene::SetPlanet(const std::filesystem::path& path, OBJHANDLE earth)
     d3d_->cloudTiles.clear();
     d3d_->cloudLayer = {};
     const auto* body = static_cast<const Planet*>(earth);
-    const auto file = path.parent_path() / "Cloud.tree";
-    if (*static_cast<const bool*>(body->GetParam(OBJPRM_PLANET_HASCLOUDS)) &&
-        std::filesystem::is_regular_file(file)) {
-        d3d_->cloudLayer.Open(file, *static_cast<const double*>(body->GetParam(OBJPRM_PLANET_CLOUDALT)),
-            *static_cast<const int*>(body->GetParam(OBJPRM_PLANET_CLOUDMAXLEVEL)),
-            production::GetNativeRenderContext().configuration->CfgVisualPrm.PlanetMaxLevel,
-            static_cast<const double*>(body->GetParam(OBJPRM_PLANET_CLOUDROTATION)));
+    if (!path.empty()) {
+        const auto file = path.parent_path() / "Cloud.tree";
+        if (*static_cast<const bool*>(body->GetParam(OBJPRM_PLANET_HASCLOUDS)) &&
+            std::filesystem::is_regular_file(file)) {
+            d3d_->cloudLayer.Open(file, *static_cast<const double*>(body->GetParam(OBJPRM_PLANET_CLOUDALT)),
+                *static_cast<const int*>(body->GetParam(OBJPRM_PLANET_CLOUDMAXLEVEL)),
+                production::GetNativeRenderContext().configuration->CfgVisualPrm.PlanetMaxLevel,
+                static_cast<const double*>(body->GetParam(OBJPRM_PLANET_CLOUDROTATION)));
+        }
     }
     d3d_->ConfigurePlanet(*static_cast<Planet*>(earth));
+}
+
+void Scene::SetStars(const std::vector<Vertex>& stars)
+{
+    if (!d3d_) return;
+    d3d_->starCount = 0;
+    d3d_->starVertices.reset();
+    if (stars.empty()) return;
+    d3d_->starVertices = d3d_->Vertices(stars);
+    d3d_->starCount = unsigned(stars.size());
+}
+
+void Scene::SetLegacyBody(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!d3d_ || mesh.indices.empty()) return;
+    d3d_->legacyBodies[handle] = d3d_->Geometry(mesh);
+}
+
+void Scene::SetPlanetaryRing(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!d3d_ || mesh.indices.empty()) return;
+    d3d_->planetaryRings[handle] = d3d_->Geometry(mesh);
+}
+
+void Scene::RemoveLegacyBody(OBJHANDLE handle) noexcept
+{
+    if (!d3d_) return;
+    d3d_->legacyBodies.erase(handle);
+    d3d_->planetaryRings.erase(handle);
 }
 
 void Scene::SetShip(OBJHANDLE handle, const SceneMesh& mesh)
@@ -1422,6 +1581,10 @@ void Scene::ClearMesh() noexcept
     if (!d3d_) return;
     ClearGround();
     d3d_->ships.clear();
+    d3d_->legacyBodies.clear();
+    d3d_->planetaryRings.clear();
+    d3d_->starVertices.reset();
+    d3d_->starCount = 0;
     d3d_->planetBody = nullptr;
     d3d_->shadowedVessel = nullptr;
     BeginPanelFrame();
@@ -1434,7 +1597,8 @@ void Scene::Close() noexcept
 }
 
 bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& ground,
-    const EarthView& earth, const std::vector<EarthView>& distant, const std::filesystem::path& sample)
+    const EarthView& earth, const std::vector<EarthView>& distant, const std::filesystem::path& sample,
+    const CelestialFrame& celestial)
 {
     auto& device = *d3d_;
     device.localLights = &localLights_;
@@ -1474,7 +1638,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
 
     const auto start = SDL_GetTicksNS();
     timings_ = {};
-    Check(gpu->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, SkyBackground(earth), 0, 0), "Clear native frame");
+    Check(gpu->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, SkyBackground(earth, device.skyTint, device.skyScaleAlt), 0, 0), "Clear native frame");
     Check(gpu->BeginScene(), "Begin native frame");
     gpu->SetVertexDeclaration(device.layout.get());
     gpu->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
@@ -1514,7 +1678,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         }
         gpu->SetTexture(3, projectedShadows ? device.shadowMask.get() : device.blackTexture.get());
         timings_.terrainDraws += device.DrawTerrain(earth, device.airConstants, true);
-        device.DrawWorld(ships, ground, earth, h);
+        device.DrawWorld(ships, ground, earth, h, celestial);
     }
     if (effects_ && !effects_->vertices.empty()) {
         device.Use(device.plumes);

@@ -50,14 +50,18 @@ public:
     void FinishGui() { scene_.FinishGui(); }
     void ShutdownGui() { scene_.ShutdownGui(); }
     std::uint64_t GuiTexture(SURFHANDLE s) { return scene_.GuiTexture(Lookup(s)); }
-    void BeginPanelFrame() { scene_.BeginPanelFrame(); }
+    void SetOverlaySize(unsigned width, unsigned height) { overlayWidth_ = width; overlayHeight_ = height; }
+    void BeginPanelFrame() { overlayDirty_ = false; scene_.BeginPanelFrame(); }
     void Panel(SURFHANDLE*, MESHHANDLE, const MATRIX3&, float alpha, bool additive,
         const std::function<SURFHANDLE(int)>& mfd);
     void Retain(SURFHANDLE);
     bool Release(SURFHANDLE);
     bool Size(SURFHANDLE, unsigned&, unsigned&) const;
     bool Fill(SURFHANDLE, unsigned, unsigned, unsigned, unsigned, std::uint32_t);
-    bool Blit(SURFHANDLE, unsigned, unsigned, SURFHANDLE, unsigned, unsigned, unsigned, unsigned);
+    bool SetColorKey(SURFHANDLE, std::uint32_t);
+    bool Blit(SURFHANDLE, unsigned, unsigned, SURFHANDLE, unsigned, unsigned, unsigned, unsigned, std::uint32_t = 0);
+    bool ScaleBlit(SURFHANDLE, unsigned, unsigned, unsigned, unsigned, SURFHANDLE,
+        unsigned, unsigned, unsigned, unsigned, std::uint32_t = 0);
 
     struct BaseGeometry {
         const SurftileSpec* tiles = nullptr;
@@ -68,6 +72,7 @@ public:
     using BaseMeshes = std::function<BaseGeometry(OBJHANDLE)>;
     void Open(SDL_Window* window, BaseMeshes baseMeshes, bool baseShadows, int samples = 1);
     using SurfaceArchive = std::function<std::filesystem::path(const char*)>;
+    using TextureLookup = std::function<std::filesystem::path(const char*)>;
 #ifndef _WIN32
     void GatherLocalLights(bool enabled, unsigned limit) { scene_.GatherLocalLights(enabled, limit); }
     void SetEffects(orbiter::production::EffectFrame* frame) {
@@ -76,7 +81,8 @@ public:
         scene_.SetEffects(frame);
     }
 #endif
-    void OpenWorld(const SurfaceArchive& archive);
+    void SetStars(const std::vector<Vertex>& stars) { scene_.SetStars(stars); }
+    void OpenWorld(const SurfaceArchive& archive, TextureLookup textures = {});
     void OpenWorld(std::filesystem::path archive);
     void CaptureFrame(std::filesystem::path path) { scene_.Capture(std::move(path)); }
     void CloseWorld() noexcept;
@@ -145,20 +151,32 @@ private:
     unsigned captureFps_ = 10;
     long long lastCapture_ = -1;
     std::vector<SurfaceBase> bases_;
+    enum class BodyKind { Tree, LegacyTex, FallbackSphere };
     struct SurfaceBody {
-        OBJHANDLE handle;
+        OBJHANDLE handle = nullptr;
         std::string name;
+        BodyKind kind = BodyKind::FallbackSphere;
         std::filesystem::path archive;
-        double radius;
+        std::filesystem::path ringFile;
+        bool ring1D = false;
+        double ringMin = 0.0, ringMax = 0.0;
+        double radius = 1.0;
+        std::array<float, 3> albedo{0.75f, 0.75f, 0.75f};
         std::unique_ptr<RunwayTerrain> tiles;
+        TextureData sphereTex, ringTex;
+        bool legacyUploaded = false, ringUploaded = false;
         bool resolved = false, cloudsChecked = false;
     };
     std::vector<SurfaceBody> bodies_;
+    std::vector<OBJHANDLE> stars_;
+    TextureData starTex_;
     OBJHANDLE activeBody_ = nullptr;
+    std::string activeName_;
+    double activeRadius_ = 1.0;
     RunwayTerrain* terrain_ = nullptr;
     std::vector<BodyView> distant_;
     void LoadBaseList(OBJHANDLE body);
-    void SelectBodies(const VECTOR3& camera, unsigned width, unsigned height);
+    void SelectBodies(const VECTOR3& camera, unsigned width, unsigned height, CelestialFrame& celestial, float globalAmbient);
 
     std::map<OBJHANDLE, VesselVisual> vessels_;
     std::vector<VesselDraw> draws_;
@@ -167,6 +185,11 @@ private:
     OBJHANDLE focus_ = nullptr;
     bool worldOpen_ = false;
     std::map<SURFHANDLE, std::unique_ptr<TextureData>> surfaces_;
+    std::map<SURFHANDLE, std::uint32_t> colorKeys_;
+    void EnqueueOverlay(unsigned width, unsigned height);
+    TextureData overlaySurface_;
+    unsigned overlayWidth_ = 0, overlayHeight_ = 0;
+    bool overlayDirty_ = false;
 };
 
 } // namespace orbiter::vulkan

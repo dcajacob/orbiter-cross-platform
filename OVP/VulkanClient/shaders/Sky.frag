@@ -16,7 +16,7 @@ void main() {
     if (air.orbital.x > 0.0 && dot(air.eyeRadius.xyz,ray)<0.0) {
         vec3 edge = vec3(0);
         if (air.haze.w>0.0)
-            edge = earthLimb(air.eyeRadius,air.sunlight.xyz,ray,air.haze,air.orbital.y).rgb;
+            edge = planetLimb(ray).rgb;
         vec3 clouds = orbitalClouds(ray,1e10,edge);
         // Clouds above the solid horizon are veiled by the same radial column.
         if (cloudRange(air.eyeRadius.xyz,ray)>0.0 && air.haze.w>0.0) {
