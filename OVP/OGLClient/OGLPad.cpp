@@ -527,10 +527,10 @@ OGLFont::OGLFont (int height, bool prop, const char *face, FontStyle style, int 
 
     // Bundled, pinned fonts keep host font discovery out of rendering.
     // Font names/styles remain recorded by the surface contract tests.
-    m_fontfile = prop ? "Fonts/Roboto-Medium.ttf" : "Fonts/Cousine-Regular.ttf";
-    if (style & FONT_BOLD) m_fontfile="Fonts/Lekton-Bold.ttf";
-    m_fontfile=RendererFilePath(m_fontfile);
-    m_fontkey = m_facename + "|" + m_fontfile + (antialiased ? "|aa" : "|no");
+    const std::string fontRel = (style & FONT_BOLD) ? "Fonts/Lekton-Bold.ttf"
+        : (prop ? "Fonts/Roboto-Medium.ttf" : "Fonts/Cousine-Regular.ttf");
+    m_fontfile = RendererFilePath(fontRel);
+    m_fontkey = fontRel + (antialiased ? "|aa" : "|no");
 
 }
 

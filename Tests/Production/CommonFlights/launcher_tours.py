@@ -188,6 +188,7 @@ def run_tour(args, lane, tour, run):
 
         wait_for("launcher window", lambda: seat.surface(launcher.pid), launcher_alive)
         seat.command(f"focus {launcher.pid}")
+        time.sleep(.5)
         tap(launcher.pid, 33, ctrl=True)  # Ctrl+F, Tab to selected scenario, Enter to launch
         tap(launcher.pid, 15)
         tap(launcher.pid, 28)
