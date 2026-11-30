@@ -53,10 +53,20 @@ SDL_GPUTexture* Scene::PanelTextureFor(const TextureData* image)
 {
     if (!image) return nullptr;
     auto& cached = panelTextures_[image];
-    if (!cached.gpu || cached.revision != image->revision) {
+    if (!cached.gpu) {
         auto* fresh = UploadTexture(*image);
-        RetirePanelTexture(cached.gpu);
-        cached = {fresh, image->revision};
+        cached = {fresh, image->revision, image->width, image->height, image->levels, image->format};
+    } else if (cached.revision != image->revision) {
+        if (cached.width == image->width && cached.height == image->height &&
+            cached.levels == 1 && image->levels == 1 && cached.format == image->format &&
+            !image->blockBytes) {
+            UpdateTexture(cached.gpu, *image);
+            cached.revision = image->revision;
+        } else {
+            auto* fresh = UploadTexture(*image);
+            RetirePanelTexture(cached.gpu);
+            cached = {fresh, image->revision, image->width, image->height, image->levels, image->format};
+        }
     }
     return cached.gpu;
 }

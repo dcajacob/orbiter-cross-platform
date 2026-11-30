@@ -229,6 +229,8 @@ private:
     struct PanelTexture {
         SDL_GPUTexture* gpu = nullptr;
         std::uint64_t revision = 0;
+        unsigned width = 0, height = 0, levels = 0;
+        SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
     };
     void OpenPanel(SDL_GPUShader*, SDL_GPUShader*);
     void PreparePanel();
@@ -297,6 +299,7 @@ private:
     void Release(GroundTile&) noexcept;
     void UpdateVesselVertices(const std::vector<Vertex>&, SDL_GPUBuffer*, SDL_GPUTransferBuffer*&, Uint32 bytes);
     SDL_GPUTexture* UploadTexture(const TextureData&, bool completeMipChain = false);
+    void UpdateTexture(SDL_GPUTexture*, const TextureData&);
     SDL_GPUGraphicsPipeline* CreatePipeline(SDL_GPUShader*, SDL_GPUShader*, DrawPass, bool doubleSided = false);
     void ResizeDepth(unsigned, unsigned);
     void SaveFrame(SDL_GPUCommandBuffer*, SDL_GPUTexture*, SDL_GPUTexture*, unsigned, unsigned, const std::filesystem::path& sample);
@@ -326,6 +329,7 @@ private:
     SDL_GPUGraphicsPipeline* hud_ = nullptr;
     SDL_GPUGraphicsPipeline* shadow_ = nullptr;
     SDL_GPUTextureFormat depthFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUTextureFormat shadowDepthFormat_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* sceneColor_ = nullptr;
     SDL_GPUTexture* depth_ = nullptr;

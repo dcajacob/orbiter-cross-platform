@@ -50,7 +50,8 @@ try {
     Require(Near(at(5000000)[4][1], 1.07884), "Incorrect high-orbit limit");
 
     // GetItemString uses the first matching key, allowing an override before the stock fields.
-    Require(!parse("Shader = Mars\n" + stock), "Non-Earth shader should use the legacy terrain path");
+    Require(parse("Shader = Mars\n" + stock).has_value(), "Mars shader profile should load");
+    Require(!parse("Shader = Unknown\n" + stock), "Unsupported shader should use the legacy terrain path");
     Require(!parse("Srf_TGamma = 0\n" + stock), "Zero terrain gamma must fail profile loading");
     Require(!parse("acolor = nan 1 1\n" + stock), "Non-finite ambient color must fail profile loading");
     Require(!parse("Shader = Auto\n"), "Incomplete profile must fail profile loading");

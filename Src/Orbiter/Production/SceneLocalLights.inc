@@ -45,7 +45,7 @@ float3 LitByVessels(float3 base, float3 toEye, float3 normal, float3 albedo, flo
     // Apply the reference OpenGL highlight rolloff to the added radiance.
     // Invert it at the receiver's existing exposure to preserve its unlit colour.
     float3 luma = float3(0.2126,0.7152,0.0722);
-    float3 radiance = base/max(0.001,1.3-dot(base,luma)) + added;
+    float3 radiance = base/max(0.05,1.3-dot(base,luma)) + added;
     return 1.3*radiance/(1.0+dot(radiance,luma));
 }
 #ifdef ORBITER_LIGHTS_GLSL

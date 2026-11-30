@@ -92,7 +92,9 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
 {
     window_ = window;
     trace_ = trace;
-    device_ = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, "vulkan");
+    const char* debugEnv = SDL_getenv("ORBITER_VULKAN_DEBUG");
+    const bool debugMode = debugEnv && std::strcmp(debugEnv, "1") == 0;
+    device_ = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, debugMode, "vulkan");
     Require(device_ != nullptr, "Create native Vulkan GPU device");
     Require(std::string(SDL_GetGPUDeviceDriver(device_)) == "vulkan", "Select Vulkan driver");
     Require(SDL_ClaimWindowForGPUDevice(device_, window_), "Create Vulkan swapchain");
@@ -131,6 +133,14 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     }
     if (depthFormat_ == SDL_GPU_TEXTUREFORMAT_INVALID)
         throw std::runtime_error("Vulkan device has no supported depth and stencil format");
+    shadowDepthFormat_ = depthFormat_;
+    for (auto format : {SDL_GPU_TEXTUREFORMAT_D16_UNORM, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, depthFormat_}) {
+        if (SDL_GPUTextureSupportsFormat(device_, format, SDL_GPU_TEXTURETYPE_2D,
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+            shadowDepthFormat_ = format;
+            break;
+        }
+    }
 
     const auto colorFormat = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     samples_ = SDL_GPU_SAMPLECOUNT_1;
@@ -236,7 +246,7 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     caster.depth_stencil_state.enable_depth_test = caster.depth_stencil_state.enable_depth_write = true;
     caster.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER;
     caster.target_info.has_depth_stencil_target = true;
-    caster.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    caster.target_info.depth_stencil_format = shadowDepthFormat_;
     shadowMapPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &caster);
     Require(shadowMapPipeline_ != nullptr, "Create base shadow map pipeline");
     sampler.enable_compare = true;
@@ -369,23 +379,11 @@ SDL_GPUBuffer* Scene::UploadBuffer(SDL_GPUBufferUsageFlags usage, const void* da
     return buffer;
 }
 
-SDL_GPUTexture* Scene::UploadTexture(const TextureData& texture, bool completeMipChain)
+namespace {
+void UploadTextureLevels(SDL_GPUDevice* device, SDL_GPUCopyPass* pass, SDL_GPUTexture* image,
+    const TextureData& texture, bool cycle)
 {
-    auto* pass = UploadPass();
-    auto* transfer = Upload(device_, texture.pixels.data(), texture.pixels.size());
-    SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = texture.format;
-    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    info.width = texture.width;
-    info.height = texture.height;
-    info.layer_count_or_depth = 1;
-    info.num_levels = texture.levels;
-    auto* image = SDL_CreateGPUTexture(device_, &info);
-    if (!image) {
-        SDL_ReleaseGPUTransferBuffer(device_, transfer);
-        Require(false, "Allocate Vulkan texture");
-    }
+    auto* transfer = Upload(device, texture.pixels.data(), texture.pixels.size());
     auto width = texture.width;
     auto height = texture.height;
     SDL_GPUTextureTransferInfo source{};
@@ -397,12 +395,34 @@ SDL_GPUTexture* Scene::UploadTexture(const TextureData& texture, bool completeMi
         region.w = width;
         region.h = height;
         region.d = 1;
-        SDL_UploadToGPUTexture(pass, &source, &region, false);
+        SDL_UploadToGPUTexture(pass, &source, &region, cycle && level == 0);
         source.offset += LevelSize(texture, width, height);
         width = std::max(1u, width / 2);
         height = std::max(1u, height / 2);
     }
-    SDL_ReleaseGPUTransferBuffer(device_, transfer);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+}
+} // namespace
+
+void Scene::UpdateTexture(SDL_GPUTexture* image, const TextureData& texture)
+{
+    if (image) UploadTextureLevels(device_, UploadPass(), image, texture, true);
+}
+
+SDL_GPUTexture* Scene::UploadTexture(const TextureData& texture, bool completeMipChain)
+{
+    auto* pass = UploadPass();
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = texture.format;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = texture.width;
+    info.height = texture.height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = texture.levels;
+    auto* image = SDL_CreateGPUTexture(device_, &info);
+    Require(image != nullptr, "Allocate Vulkan texture");
+    UploadTextureLevels(device_, pass, image, texture, false);
     const unsigned levels = completeMipChain ? MipCount(texture.width, texture.height) : texture.levels;
     if (texture.levels == levels) return image;
 
@@ -576,6 +596,7 @@ bool Scene::Bounds::InShadowFootprint(const std::array<float, 16>& m) const
 
 void Scene::AddBase(unsigned index, const SceneMesh& mesh, bool shadows)
 {
+    RemoveBase(index);
     auto& base = bases_.try_emplace(index).first->second;
     if (mesh.indices.empty()) return;
     UploadMesh(mesh, base.mesh, false);
@@ -613,7 +634,7 @@ void Scene::AddBase(unsigned index, const SceneMesh& mesh, bool shadows)
     base.casterCount = unsigned(indices.size());
     SDL_GPUTextureCreateInfo map{};
     map.type = SDL_GPU_TEXTURETYPE_2D;
-    map.format = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    map.format = shadowDepthFormat_;
     map.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     map.width = map.height = 4096;
     map.layer_count_or_depth = map.num_levels = 1;
@@ -669,6 +690,11 @@ void Scene::Release(GroundTile& tile) noexcept
 
 void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud, const std::filesystem::path& path, int maxLevel)
 {
+    if (auto it = cloudMaps_.find(body); it != cloudMaps_.end()) {
+        if (it->second.global) SDL_ReleaseGPUTexture(device_, it->second.global);
+        if (it->second.detail) SDL_ReleaseGPUTexture(device_, it->second.detail);
+        cloudMaps_.erase(it);
+    }
     cloudMaps_.emplace(body, CloudMaps{UploadTexture(cloud, true), path, std::min(maxLevel,9)});
 }
 
@@ -685,6 +711,8 @@ void Scene::BindCloudMap(SDL_GPURenderPass* pass, OBJHANDLE body, unsigned slot,
 void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& mesh)
 {
     auto& tile = terrainTiles_[body].try_emplace(key).first->second;
+    Release(tile);
+    tile = {};
     tile.origin = mesh.origin;
     tile.vertices = UploadBuffer(SDL_GPU_BUFFERUSAGE_VERTEX, mesh.vertices.data(),
         mesh.vertices.size() * sizeof(Vertex));
@@ -1009,16 +1037,21 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     timings_.acquireNS = acquiredAt - beforeAcquire;
     if (!acquired) {
         SDL_CancelGPUCommandBuffer(commands);
-        Require(false, "Acquire Vulkan swapchain image");
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            SceneLog("Acquire Vulkan swapchain image skipped");
+        }
+        return true;
     }
 #ifdef ORBITER_VULKAN_IMGUI
     auto* dialogs = guiDrawPending_ ? ImGui::GetDrawData() : nullptr;
     guiDrawPending_ = false;
 #endif
-    if (!back) return SDL_SubmitGPUCommandBuffer(commands);
+    if (!back || !width || !height) return SDL_SubmitGPUCommandBuffer(commands);
     ResizeDepth(width, height);
 
-    const bool capture = (!capture_.empty() || !sample.empty()) && (!ships_.empty() || !legacyBodies_.empty());
+    const bool capture = (!capture_.empty() || !sample.empty()) && (!ships_.empty() || !legacyBodies_.empty() || !terrainTiles_.empty());
     SDL_GPUTexture* frame = back;
     if (capture) {
         SDL_GPUTextureCreateInfo info{};
@@ -1277,6 +1310,15 @@ void Scene::SaveFrame(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* frame, SDL
 void Scene::ClearMesh() noexcept
 {
     if (!device_) return;
+    if (uploadPass_) {
+        SDL_EndGPUCopyPass(uploadPass_);
+        uploadPass_ = nullptr;
+    }
+    if (uploadCommands_) {
+        SDL_CancelGPUCommandBuffer(uploadCommands_);
+        uploadCommands_ = nullptr;
+    }
+    SDL_WaitForGPUIdle(device_);
     ClearPanel();
     ClearGround();
     while (!ships_.empty()) RemoveShip(ships_.begin()->first);

@@ -9,5 +9,5 @@ float ShadowSun(float2 vpos, float viewZ)
 {
     float2 uv = (vpos + 0.5) * shadowViewport.xy;
     float projectedZ = tex2D(projectedGroundDepth, uv).r;
-    return projectedZ > 0 && projectedZ <= viewZ + 0.025f ? 0.0f : 1.0f;
+    return projectedZ > 0 && projectedZ <= viewZ + 0.025f ? shadowViewport.w : 1.0f;
 }

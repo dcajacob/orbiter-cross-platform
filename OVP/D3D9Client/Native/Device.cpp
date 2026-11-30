@@ -365,7 +365,9 @@ struct Scene::Device {
             else
                 mesh.textures.push_back(image ? Texture(*image) : nullptr);
             if (vesselTexture) {
-                const bool filtered = image && meshAnisotropy == 4 && mesh.textures.back()->GetLevelCount() > 1;
+                const char* xps = SDL_getenv("ORBITER_D3D9_XPS15_DIFFUSE");
+                const bool xps15 = xps && std::strcmp(xps, "1") == 0;
+                const bool filtered = xps15 && image && meshAnisotropy == 4 && mesh.textures.back()->GetLevelCount() > 1;
                 mesh.diffuseFilters.push_back(filtered
                     ? Color{float(image->width), float(image->height), 0.f, 0.f}
                     : Color{});
@@ -773,6 +775,10 @@ struct Scene::Device {
         const auto offset = Subtract(eye, ship.center);
         const double distance = std::sqrt(Dot(offset, offset));
         const double pixels = height * earth.vertical * ship.radius / std::max(1., distance);
+        if (pixels <= 1e-3) {
+            shadowedVessel = nullptr;
+            return;
+        }
         const int lod = std::clamp(int(std::round(std::log2(maxVesselMapSize / (1.5 * pixels)))), 0, 4);
         const unsigned size = maxVesselMapSize >> lod;
         const VECTOR3 light{u.light[0], u.light[1], u.light[2]};
@@ -901,6 +907,7 @@ struct Scene::Device {
     bool PrepareProjectedShadows(const SceneUniform& ground)
     {
         gpu->SetTexture(3, blackTexture.get());
+        if (terrainShadowing <= 0 || groundShadowOpacity <= 0.f) return false;
         if (!std::any_of(ships.begin(), ships.end(), [](const auto& entry) { return bool(entry.second.shadow); }))
             return false;
 
@@ -949,7 +956,7 @@ struct Scene::Device {
         gpu->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
         gpu->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
         gpu->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        const Color viewport{1.f / desc.Width, 1.f / desc.Height, 0, 0};
+        const Color viewport{1.f / desc.Width, 1.f / desc.Height, 0.f, 1.f - std::clamp(groundShadowOpacity, 0.f, 1.f)};
         gpu->SetPixelShaderConstantF(28, viewport.data(), 1);
         gpu->SetTexture(3, shadowMask.get());
         return true;
@@ -1040,6 +1047,8 @@ struct Scene::Device {
         if (!environmentDepth) {
             IDirect3DSurface9* depth = nullptr;
             if (FAILED(gpu->CreateDepthStencilSurface(environmentSize,environmentSize,D3DFMT_D24S8,
+                    D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr)) &&
+                FAILED(gpu->CreateDepthStencilSurface(environmentSize,environmentSize,orbitalDepthFormat,
                     D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr))) {
                 environmentMode = 0;
                 SceneLog("Environment reflections disabled: cubemap depth buffer unavailable");
@@ -1296,8 +1305,18 @@ struct Scene::Device {
     {
         if (!source || !source->width || !source->height) return nullptr;
         auto& image = panelTextures[source];
-        if (!image.texture || image.revision != source->revision) {
+        if (!image.texture) {
             image.texture = Texture(*source);
+            image.revision = source->revision;
+        } else if (image.revision != source->revision) {
+            D3DSURFACE_DESC desc{};
+            if (SUCCEEDED(image.texture->GetLevelDesc(0, &desc)) &&
+                desc.Width == source->width && desc.Height == source->height &&
+                desc.Format == Format(*source) && image.texture->GetLevelCount() == source->levels) {
+                WriteTexture(image.texture.get(), *source);
+            } else {
+                image.texture = Texture(*source);
+            }
             image.revision = source->revision;
         }
         return image.texture.get();
@@ -1587,11 +1606,14 @@ void Scene::ClearMesh() noexcept
     d3d_->starCount = 0;
     d3d_->planetBody = nullptr;
     d3d_->shadowedVessel = nullptr;
+    d3d_->cloudLayer = {};
+    d3d_->terrainProfile.reset();
     BeginPanelFrame();
 }
 
 void Scene::Close() noexcept
 {
+    ShutdownGui();
     ClearMesh();
     d3d_.reset();
 }
@@ -1610,8 +1632,9 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     if (cooperative == D3DERR_DEVICELOST) return true;
     if (cooperative == D3DERR_DEVICENOTRESET || w != int(device.presentation.BackBufferWidth) ||
         h != int(device.presentation.BackBufferHeight)) {
-        device.presentation.BackBufferWidth = w;
-        device.presentation.BackBufferHeight = h;
+        auto next = device.presentation;
+        next.BackBufferWidth = w;
+        next.BackBufferHeight = h;
         gpu->SetTexture(0, nullptr);
         gpu->SetTexture(3, nullptr);
         device.shadowMask.reset();
@@ -1631,9 +1654,13 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
 #ifdef ORBITER_DXVK_IMGUI
         if (device.guiReady) ImGui_ImplDX9_InvalidateDeviceObjects();
 #endif
-        const auto reset = gpu->Reset(&device.presentation);
+        const auto reset = gpu->Reset(&next);
         if (reset == D3DERR_DEVICELOST) return true;
         Check(reset, "Reset D3D9 swap chain");
+        device.presentation = next;
+#ifdef ORBITER_DXVK_IMGUI
+        if (device.guiReady) ImGui_ImplDX9_CreateDeviceObjects();
+#endif
     } else Check(cooperative, "Check D3D9 device");
 
     const auto start = SDL_GetTicksNS();
