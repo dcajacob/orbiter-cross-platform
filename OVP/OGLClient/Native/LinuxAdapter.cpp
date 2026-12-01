@@ -151,7 +151,16 @@ const std::map<int,unsigned> keyCodes={
     {GLFW_KEY_KP_MULTIPLY,OAPI_KEY_MULTIPLY},
     {GLFW_KEY_KP_DIVIDE,OAPI_KEY_DIVIDE},
     {GLFW_KEY_KP_DECIMAL,OAPI_KEY_DECIMAL},
-    {GLFW_KEY_KP_ENTER,OAPI_KEY_NUMPADENTER}};
+    {GLFW_KEY_KP_ENTER,OAPI_KEY_NUMPADENTER},
+    {GLFW_KEY_ESCAPE,OAPI_KEY_ESCAPE},
+    {GLFW_KEY_GRAVE_ACCENT,OAPI_KEY_GRAVE},
+    {GLFW_KEY_BACKSLASH,OAPI_KEY_BACKSLASH},
+    {GLFW_KEY_WORLD_1,OAPI_KEY_OEM_102},
+    {GLFW_KEY_CAPS_LOCK,OAPI_KEY_CAPITAL},
+    {GLFW_KEY_PRINT_SCREEN,OAPI_KEY_SYSRQ},
+    {GLFW_KEY_SCROLL_LOCK,OAPI_KEY_SCROLL},
+    {GLFW_KEY_PAUSE,OAPI_KEY_PAUSE},
+    {GLFW_KEY_NUM_LOCK,OAPI_KEY_NUMLOCK}};
 std::vector<FlightKeyEvent> keyEvents;
 bool guiInitialized=false;
 bool glfwInitialized=false;
@@ -214,18 +223,33 @@ void OGLClient::Open()
         require(marker && engineeringWindowScale==2,"Engineering window scale must be 2");
         require(requestedWindowWidth==1280 && requestedWindowHeight==720,"Engineering scale fixture requires the accepted 1280x720 viewport");
     }
-    const bool scaledWindow=glfwGetPlatform()==GLFW_PLATFORM_WAYLAND && (configuredWidth || configuredHeight);
+    const bool fullscreen = configuration->CfgDevPrm.bFullscreen;
+    GLFWmonitor* fullscreenMonitor = nullptr;
+    if (fullscreen) {
+        fullscreenMonitor = glfwGetPrimaryMonitor();
+        require(fullscreenMonitor, "Fullscreen native window requires a primary display");
+        if (!configuredWidth && !configuredHeight) {
+            if (const GLFWvidmode* mode = glfwGetVideoMode(fullscreenMonitor)) {
+                requestedWindowWidth = mode->width;
+                requestedWindowHeight = mode->height;
+            }
+        }
+    }
+    const bool scaledWindow=!fullscreen && glfwGetPlatform()==GLFW_PLATFORM_WAYLAND && (configuredWidth || configuredHeight);
     float scaleX=1,scaleY=1;
     if(scaledWindow) {
         auto* monitor=glfwGetPrimaryMonitor();require(monitor,"Configured native window requires a primary display");
         glfwGetMonitorContentScale(monitor,&scaleX,&scaleY);
         require(std::isfinite(scaleX) && std::isfinite(scaleY) && scaleX>=1 && scaleY>=1,"Native display scale is invalid");
     }
-    if(engineeringWindowScale==2)scaleX=scaleY=2;
-    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER,scaledWindow || engineeringWindowScale==2?GLFW_TRUE:GLFW_FALSE);
-    nativeWindow=glfwCreateWindow(int(std::lround(requestedWindowWidth/scaleX)),int(std::lround(requestedWindowHeight/scaleY)),"Orbiter: native production engine / Sol / ShuttlePB",nullptr,nullptr);
+    if(!fullscreen && engineeringWindowScale==2)scaleX=scaleY=2;
+    glfwWindowHint(GLFW_SCALE_FRAMEBUFFER,(fullscreen || scaledWindow || engineeringWindowScale==2)?GLFW_TRUE:GLFW_FALSE);
+    const int createWidth = fullscreen ? requestedWindowWidth : int(std::lround(requestedWindowWidth/scaleX));
+    const int createHeight = fullscreen ? requestedWindowHeight : int(std::lround(requestedWindowHeight/scaleY));
+    nativeWindow=glfwCreateWindow(createWidth,createHeight,"Orbiter: native production engine / Sol / ShuttlePB",fullscreenMonitor,nullptr);
     require(nativeWindow!=nullptr,"Native OpenGL window creation failed");
-    glfwMakeContextCurrent(nativeWindow);glfwSwapInterval(1);
+    const int swapInterval = configuration->CfgDevPrm.bNoVsync ? 0 : 1;
+    glfwMakeContextCurrent(nativeWindow);glfwSwapInterval(swapInterval);
     require(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))!=0,"Native OpenGL function loading failed");
     GLint samples = 0;
     glGetIntegerv(GL_SAMPLES, &samples);
@@ -292,7 +316,7 @@ void OGLClient::Open()
         const auto& planet=configuration->CfgPRenderPrm;
         std::ofstream settings(GetNativeRenderContext().evidence/"native-render-settings.json");
         settings.exceptions(std::ios::badbit|std::ios::failbit);
-        settings<<"{\"swap_interval\":1,\"planet_max_level\":"<<visual.PlanetMaxLevel
+        settings<<"{\"swap_interval\":"<<swapInterval<<",\"planet_max_level\":"<<visual.PlanetMaxLevel
             <<",\"patch_grid_power\":"<<planet.PatchRes<<",\"resolution_bias\":"<<planet.ResolutionBias
             <<",\"clouds\":"<<visual.bClouds<<",\"cloud_shadows\":"<<visual.bCloudShadows
             <<",\"vessel_shadows\":"<<visual.bVesselShadows<<",\"night_lights\":"<<visual.bNightlights

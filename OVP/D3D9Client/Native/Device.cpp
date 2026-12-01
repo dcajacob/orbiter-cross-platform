@@ -64,6 +64,8 @@ struct EnvironmentSky {
 struct Tile {
     VECTOR3 origin;
     Mesh mesh;
+    Com<IDirect3DTexture9> mask;
+    Color maskUv{1, 1, 0, 0};
     float boundingRadius = 0;
     bool visible = false;
 };
@@ -174,7 +176,7 @@ struct Scene::Device {
     Color landViewGrid{};
     CloudLayer cloudLayer;
     std::map<TileKey, Tile> cloudTiles;
-    Com<IDirect3DTexture9> whiteTexture, blackTexture;
+    Com<IDirect3DTexture9> whiteTexture, blackTexture, landMaskDefault;
     Com<IDirect3DTexture9> shadowMask;
     Com<IDirect3DSurface9> shadowMaskDepth;
     Program vesselDepth, reflectionShadow;
@@ -291,6 +293,8 @@ struct Scene::Device {
         whiteTexture = Texture(pixel);
         pixel.pixels.assign(4, 0);
         blackTexture = Texture(pixel);
+        pixel.pixels = {0, 0, 0, 255};
+        landMaskDefault = Texture(pixel);
         D3DADAPTER_IDENTIFIER9 adapter{};
         Check(api->GetAdapterIdentifier(0, 0, &adapter), "Query DXVK adapter");
         SceneLog(std::string("Native D3D9 adapter: ") + adapter.Description);
@@ -576,6 +580,8 @@ struct Scene::Device {
     {
         Tile tile{source.origin, Geometry(source.vertices, source.indices)};
         tile.mesh.textures.push_back(Texture(source.texture));
+        if (source.maskTexture.width > 0) tile.mask = Texture(source.maskTexture);
+        tile.maskUv = source.maskUv;
         for (const auto& v : source.vertices)
             tile.boundingRadius = std::max(tile.boundingRadius, std::hypot(v.position[0], v.position[1], v.position[2]));
         return tile;
@@ -584,6 +590,10 @@ struct Scene::Device {
     unsigned DrawTiles(std::map<TileKey, Tile>& layer, const EarthView& earth, bool atmospheric = false, bool local = false)
     {
         unsigned draws = 0;
+        const auto& visual = production::GetNativeRenderContext().configuration->CfgVisualPrm;
+        const Color surfaceFlags{
+            visual.bNightlights ? float(std::max(0.0, visual.LightBrightness)) : 0.0f,
+            visual.bWaterreflect ? 1.0f : 0.0f, 0.0f, 0.0f};
         for (auto& [key, tile] : layer) {
             if (!tile.visible || !tile.mesh.vertices) continue;
             const auto offset = Subtract(tile.origin, earth.camera.origin);
@@ -602,15 +612,29 @@ struct Scene::Device {
                 tileView.light[i] = float(earth.sun.data[i]);
             }
             tileView.projection[14] = 0.1f;
-            if (!draws) BindLights(tileView, local);
+            if (!draws) {
+                BindLights(tileView, local);
+                if (atmospheric) {
+                    gpu->SetPixelShaderConstantF(44, surfaceFlags.data(), 1);
+                    gpu->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                    gpu->SetSamplerState(1, D3DSAMP_MINFILTER, anisotropy > 1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR);
+                    gpu->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+                    gpu->SetSamplerState(1, D3DSAMP_MAXANISOTROPY, anisotropy);
+                    gpu->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+                    gpu->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                }
+            }
             Camera(tileView);
             if (atmospheric) {
                 const Color center{float(tile.origin.x),float(tile.origin.y),float(tile.origin.z),0};
                 gpu->SetVertexShaderConstantF(39,center.data(),1);
+                gpu->SetPixelShaderConstantF(43, tile.maskUv.data(), 1);
+                gpu->SetTexture(1, tile.mask ? tile.mask.get() : landMaskDefault.get());
+            } else {
+                gpu->SetTexture(1, blackTexture.get());
             }
             BindVertexData(tile.mesh, tile.mesh.vertices.get());
             gpu->SetTexture(0, tile.mesh.textures.front().get());
-            gpu->SetTexture(1, blackTexture.get());
             Check(gpu->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, tile.mesh.vertexCount, 0,
                 tile.mesh.indexCount / 3), "Draw planet tile");
             ++draws;
@@ -680,6 +704,10 @@ struct Scene::Device {
     bool PrepareClouds(Tiles& resident, const CloudSelection& wanted, double radius, bool& pending)
     {
         pending = false;
+        if (!production::GetNativeRenderContext().configuration->CfgVisualPrm.bClouds) {
+            resident.clear();
+            return false;
+        }
         std::set<TileKey> loaded;
         for (auto it = resident.begin(); it != resident.end();) {
             if (!wanted.count(it->first)) it = resident.erase(it);

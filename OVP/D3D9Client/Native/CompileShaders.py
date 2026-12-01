@@ -318,7 +318,11 @@ PlumeOut PlumeVS(float3 pos:POSITION, float3 paint:NORMAL, float2 uv:TEXCOORD0) 
     return o;
 }
 float4 PlumePS(PlumeOut i):COLOR {
-    return tex2D(SimpleS,i.uv)*float4(i.paint.y,i.paint.y*(1+i.paint.z)*0.5,i.paint.y*i.paint.z,i.paint.x);
+    float4 tex = tex2D(SimpleS, i.uv);
+    if (i.paint.x < 0.0) {
+        return float4(float3(-i.paint.x, i.paint.y, i.paint.z), tex.a);
+    }
+    return tex * float4(i.paint.y, i.paint.y * (1 + i.paint.z) * 0.5, i.paint.y * i.paint.z, i.paint.x);
 }
 """
     stars = """

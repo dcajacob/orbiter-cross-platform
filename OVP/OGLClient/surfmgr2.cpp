@@ -570,13 +570,14 @@ void SurfTile::Render ()
 	}
 
     glBindTexture(GL_TEXTURE_2D,  tex->m_TexId);
-	if (mgr->Cprm().bSpecular) {
-		tileShader->SetInt("u_HasWaterMask", ltex != nullptr);
-		if (ltex) {
-			glActiveTexture(GL_TEXTURE1);
-			glBindTexture(GL_TEXTURE_2D, ltex->m_TexId);
-			glActiveTexture(GL_TEXTURE0);
-		}
+	const bool useMask = (mgr->Cprm().bSpecular || mgr->Cprm().bLights) && ltex != nullptr;
+	tileShader->SetInt("u_HasWaterMask", mgr->Cprm().bSpecular && ltex != nullptr);
+	tileShader->SetInt("u_HasNightLights", mgr->Cprm().bLights && ltex != nullptr);
+	tileShader->SetFloat("u_NightLightBrt", float(mgr->Cprm().lightfac));
+	if (useMask) {
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, ltex->m_TexId);
+		glActiveTexture(GL_TEXTURE0);
 	}
 	Renderer::CheckError("SurfTile::Render glBindTexture");
 	mesh->VAO->Bind();
@@ -1020,13 +1021,15 @@ void TileManager2<SurfTile>::Render (MATRIX4 &dwmat, const vPlanet::RenderPrm &r
 	SetRenderPrm (dwmat, 0, rprm);
 
 	GLint previousMask = 0, previousTextureUnit = GL_TEXTURE0;
-	if (cprm.bSpecular) {
+	if (cprm.bSpecular || cprm.bLights) {
 		glGetIntegerv(GL_ACTIVE_TEXTURE, &previousTextureUnit);
 		glActiveTexture(GL_TEXTURE1);
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousMask);
 		glActiveTexture(GL_TEXTURE0);
 		Renderer::Bind(SurfTile::tileShader);
 		SurfTile::tileShader->SetInt("u_WaterMask", 1);
+	}
+	if (cprm.bSpecular) {
 		SurfTile::tileShader->SetVec3("u_WaterCentre", glm::vec3(prm.cpos.x, prm.cpos.y, prm.cpos.z));
 		const bool ripples = *static_cast<const bool *>(g_client->GetConfigParam(CFGPRM_SURFACERIPPLE)) &&
 			*static_cast<const bool *>(oapiGetObjectParam(Cbody(), OBJPRM_PLANET_SURFACERIPPLE));
@@ -1107,9 +1110,10 @@ void TileManager2<SurfTile>::Render (MATRIX4 &dwmat, const vPlanet::RenderPrm &r
 	for (i = 0; i < 2; i++)
 		RenderNode (tiletree+i);
 
-	if (cprm.bSpecular) {
+	if (cprm.bSpecular || cprm.bLights) {
 		// Legacy terrain and cloud tiles share this shader.
 		SurfTile::tileShader->SetInt("u_HasWaterMask", 0);
+		SurfTile::tileShader->SetInt("u_HasNightLights", 0);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, previousMask);
 		glActiveTexture(previousTextureUnit);

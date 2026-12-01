@@ -7,6 +7,7 @@ layout(set=3,binding=0,std140) uniform Atmosphere {
     vec4 scatter;  // rgb = extinction per km at sea level, w = topKm
     vec4 airColor; // rgb = body atm color0, w = scaleHeightKm
     vec4 distantBg; // rgb = foreground daytime sky veil for distant bodies
+    vec4 surfaceFlags; // x = nightLightBrt (0 if disabled), y = waterReflect (0 or 1)
 } air;
 #include "OrbitalEarth.inc"
 

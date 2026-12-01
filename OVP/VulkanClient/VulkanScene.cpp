@@ -1,5 +1,9 @@
 // Licensed under the MIT License
 #include "VulkanScene.h"
+#ifndef _WIN32
+#include "Config.h"
+#include "Production/NativeGraphics.h"
+#endif
 #ifdef ORBITER_VULKAN_IMGUI
 #include "imgui_impl_sdlgpu3.h"
 #endif
@@ -99,10 +103,23 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     Require(std::string(SDL_GetGPUDeviceDriver(device_)) == "vulkan", "Select Vulkan driver");
     Require(SDL_ClaimWindowForGPUDevice(device_, window_), "Create Vulkan swapchain");
     claimed_ = true;
+#ifndef _WIN32
+    if (const auto* config = orbiter::production::GetNativeRenderContext().configuration;
+        config && config->CfgDevPrm.bNoVsync) {
+        if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_IMMEDIATE))
+            SDL_SetGPUSwapchainParameters(device_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE);
+        else if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_MAILBOX))
+            SDL_SetGPUSwapchainParameters(device_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
+    }
+#endif
     TextureData transparent;
     transparent.width = transparent.height = 1;
     transparent.pixels = {0, 0, 0, 0};
     emptyCloud_ = UploadTexture(transparent);
+    TextureData defaultMask;
+    defaultMask.width = defaultMask.height = 1;
+    defaultMask.pixels = {0, 0, 0, 255};
+    emptyMask_ = UploadTexture(defaultMask);
 
     SDL_GPUSamplerCreateInfo sampler{};
     sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -163,7 +180,7 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     };
     const auto vertex = shader(Ship_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fragment = shader(Ship_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
-    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
+    const auto surface = shader(Earth_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 2);
 #ifndef _WIN32
     const auto fxVertex = shader(Effect_vert, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     const auto fxFragment = shader(Effect_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
@@ -689,6 +706,7 @@ void Scene::Release(GroundTile& tile) noexcept
     if (tile.vertices) SDL_ReleaseGPUBuffer(device_, tile.vertices);
     if (tile.indices) SDL_ReleaseGPUBuffer(device_, tile.indices);
     if (tile.texture) SDL_ReleaseGPUTexture(device_, tile.texture);
+    if (tile.maskTexture) SDL_ReleaseGPUTexture(device_, tile.maskTexture);
 }
 
 void Scene::SetCloudMap(OBJHANDLE body, const TextureData& cloud, const std::filesystem::path& path, int maxLevel)
@@ -722,6 +740,8 @@ void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& mes
     tile.indices = UploadBuffer(SDL_GPU_BUFFERUSAGE_INDEX, mesh.indices.data(),
         mesh.indices.size() * sizeof(std::uint32_t));
     tile.texture = UploadTexture(mesh.texture);
+    if (mesh.maskTexture.width > 0) tile.maskTexture = UploadTexture(mesh.maskTexture);
+    tile.maskUv = mesh.maskUv;
     tile.indexCount = unsigned(mesh.indices.size());
     for (const auto& vertex : mesh.vertices) tile.bounds.Include(vertex);
 }
@@ -818,7 +838,7 @@ void Scene::DrawMesh(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, co
     }
 }
 
-void Scene::DrawTile(SDL_GPURenderPass* pass, const GroundTile& tile)
+void Scene::DrawTile(SDL_GPURenderPass* pass, const GroundTile& tile, bool bindMask)
 {
     const SDL_GPUBufferBinding vertex{tile.vertices, 0};
     const SDL_GPUBufferBinding index{tile.indices, 0};
@@ -826,6 +846,11 @@ void Scene::DrawTile(SDL_GPURenderPass* pass, const GroundTile& tile)
     SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
     SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    if (bindMask) {
+        const SDL_GPUTextureSamplerBinding maskBinding{
+            tile.maskTexture ? tile.maskTexture : emptyMask_, terrainSampler_};
+        SDL_BindGPUFragmentSamplers(pass, 3, &maskBinding, 1);
+    }
     SDL_DrawGPUIndexedPrimitives(pass, tile.indexCount, 1, 0, 0, 0);
 }
 
@@ -910,7 +935,7 @@ void Scene::ShutdownGui() {}
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; std::array<float,4> scatter, airColor, distantBg; };
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; std::array<float,4> scatter, airColor, distantBg, surfaceFlags; };
 AirUniform Atmosphere(const BodyView& view, const std::array<float, 4>& distantBg = {})
 {
     AirUniform air{};
@@ -931,6 +956,17 @@ AirUniform Atmosphere(const BodyView& view, const std::array<float, 4>& distantB
     air.scatter = view.atmScatter;
     air.airColor = view.atmColor;
     air.distantBg = distantBg;
+    bool lightsOn = false, reflectOn = false;
+    double lightBrt = 1.0;
+#ifndef _WIN32
+    if (const auto* p = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_SURFACELIGHTS)))
+        lightsOn = *p;
+    if (const auto* p = static_cast<const double*>(orbiter::production::RenderConfig(CFGPRM_SURFACELIGHTBRT)))
+        lightBrt = *p;
+    if (const auto* p = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_SURFACEREFLECT)))
+        reflectOn = *p;
+#endif
+    air.surfaceFlags = {lightsOn ? float(std::max(0.0, lightBrt)) : 0.0f, reflectOn ? 1.0f : 0.0f, 0.0f, 0.0f};
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
@@ -967,8 +1003,9 @@ void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands,
         for (int i = 0; i < 3; ++i) u.eye[i] = -float(offset.data[i]);
         tile.inView = tile.bounds.InView(CameraPlanes(u));
         if (!tile.inView) continue;
+        u.maskUv = tile.maskUv;
         SDL_PushGPUVertexUniformData(commands, 0, &u, sizeof(u));
-        DrawTile(pass, tile);
+        DrawTile(pass, tile, true);
         ++timings_.terrainDraws;
     }
 }
@@ -1432,6 +1469,8 @@ void Scene::Close() noexcept
     while (!panelTextures_.empty()) ForgetPanelTexture(panelTextures_.begin()->first);
     if (emptyCloud_) SDL_ReleaseGPUTexture(device_, emptyCloud_);
     emptyCloud_ = nullptr;
+    if (emptyMask_) SDL_ReleaseGPUTexture(device_, emptyMask_);
+    emptyMask_ = nullptr;
     for (auto& pipeline : panelPipeline_) {
         if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline);
         pipeline = nullptr;

@@ -449,6 +449,11 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
                 material.emission = {mat->emissive.r, mat->emissive.g, mat->emissive.b, 0};
             }
         }
+#ifndef _WIN32
+        if (const auto* spec = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_OBJECTSPECULAR));
+            spec && !*spec)
+            material.specular[3] = 0.0f;
+#endif
         if (dgCockpit && orbiter::graphics::DeltaGliderGlass(materialIndex,material.diffuse,material.emission)) {
             material.ambient[3] = 2.0f;
         } else if (dgCockpit) {
@@ -626,7 +631,13 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                 body.cloudsChecked = true;
 #ifndef ORBITER_DXVK_NATIVE
                 const auto file = body.archive.parent_path() / "Cloud.tree";
-                if (*static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
+                const bool allowClouds =
+#ifndef _WIN32
+                    *static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_CLOUDS));
+#else
+                    true;
+#endif
+                if (allowClouds && *static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
                     std::filesystem::is_regular_file(file)) {
                     const auto maxLevel = *static_cast<const int*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDMAXLEVEL));
                     const auto clouds = ReadCloudMap(file, maxLevel);
@@ -1045,6 +1056,37 @@ void OrbiterScene::RefreshMeshes(const VESSEL& vessel, VesselVisual& visual, boo
             << exteriorCount << " meshes, " << ship.groups.size() << " groups, "
             << textureSlots.size() << " textures";
     SceneLog(message.str());
+}
+
+void OrbiterScene::VisualEvent(OBJHANDLE obj, VISHANDLE, oapi::UInt32 msg, std::uintptr_t context)
+{
+    const auto it = vessels_.find(obj);
+    if (it == vessels_.end()) return;
+    auto& visual = it->second;
+    switch (msg) {
+    case EVENT_VESSEL_DELMESH:
+        if (context == std::uintptr_t(-1) || context == std::uintptr_t(oapi::UInt(-1))) {
+            visual.instances.clear();
+        } else {
+            visual.instances.erase(unsigned(context));
+        }
+        visual.meshChanged = true;
+        visual.poseUploadPending = true;
+        break;
+    case EVENT_VESSEL_INSMESH:
+    case EVENT_VESSEL_MESHVISMODE:
+    case EVENT_VESSEL_MESHOFS:
+    case EVENT_VESSEL_MODMESHGROUP:
+    case EVENT_VESSEL_RESETANIM:
+    case EVENT_VESSEL_CLEARANIM:
+    case EVENT_VESSEL_DELANIM:
+    case EVENT_VESSEL_NEWANIM:
+        visual.meshChanged = true;
+        visual.poseUploadPending = true;
+        break;
+    default:
+        break;
+    }
 }
 
 void OrbiterScene::RemoveVessel(OBJHANDLE handle) noexcept

@@ -637,11 +637,12 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 			pmi = mi;
 		}
 
+		const bool allowSpecular = *static_cast<const bool*>(g_client->GetConfigParam(CFGPRM_OBJECTSPECULAR));
 		meshShader->SetVec4("u_Material.ambient", mat->ambient);
 		meshShader->SetVec4("u_Material.diffuse", mat->diffuse);
 		meshShader->SetVec4("u_Material.specular", mat->specular);
 		meshShader->SetVec4("u_Material.emissive", mat->emissive);
-		meshShader->SetFloat("u_Material.specular_power", mat->specular_power);
+		meshShader->SetFloat("u_Material.specular_power", allowSpecular ? mat->specular_power : 0.0f);
 
 		// set primary texture
 		if ((ti = Grp[g]->TexIdx) == SPEC_INHERIT && skipped) // find last valid texture

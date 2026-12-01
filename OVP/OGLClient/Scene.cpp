@@ -504,12 +504,7 @@ void Scene::Render (bool cockpitOverlay)
 
 		// render ecliptic grid
 		if (plnmode & PLN_EGRID) {
-			auto tmp = _V(0,0,0.4)*linebrt;
-			//csphere->RenderGrid (dev, tmp, !(plnmode & PLN_EGRID));
-		}
-		if (plnmode & PLN_EGRID) {
-			auto tmp = _V(0,0,0.8)*linebrt;
-			//csphere->RenderGreatCircle (dev, tmp);
+			csphere->RenderEcliptic(cam);
 		}
 
 		// render celestial grid
@@ -548,7 +543,7 @@ void Scene::Render (bool cockpitOverlay)
             list=catalogue.data();nlist=int(catalogue.size());
 			for (n = 0; n < nlist; n++) {
 				if (list[n].active) {
-					if(!skp) skp = oapiGetSketchpad(nullptr);
+					if(!skp) skp = g_client->GetSketchpad(0);
 					skp->SetFont(hLabelFont[0]);
 					skp->SetTextAlign(oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);
 					skp->SetBackgroundMode (oapi::Sketchpad::BK_TRANSPARENT);
@@ -620,7 +615,7 @@ void Scene::Render (bool cockpitOverlay)
 					for (n = 0; n < nlist; n++) {
 						if (list[n].active && apprad*list[n].distfac > LABEL_DISTLIMIT) {
 							if (!skp) {
-								skp = oapiGetSketchpad(nullptr);
+								skp = g_client->GetSketchpad(0);
 								skp->SetFont(hLabelFont[0]);
 								skp->SetTextAlign(oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);
 								skp->SetBackgroundMode (oapi::Sketchpad::BK_TRANSPARENT);
@@ -819,7 +814,7 @@ void Scene::RenderVesselShadows (OBJHANDLE hPlanet, float depth) const
 
 oapi::Sketchpad *Scene::GetLabelSkp (int mode)
 {
-	oapi::Sketchpad *skp = oapiGetSketchpad(nullptr);
+	oapi::Sketchpad *skp = g_client->GetSketchpad(0);
 	skp->SetPen(hLabelPen[mode]);
 	skp->SetFont(hLabelFont[0]);
 	skp->SetTextAlign(oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);

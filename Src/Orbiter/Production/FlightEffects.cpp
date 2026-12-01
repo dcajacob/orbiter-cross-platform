@@ -40,15 +40,16 @@ struct Sprite {
     double u0,v0,u1,v1;
     SURFHANDLE texture;
     float alpha, brightness, blue;
-    bool additive, mirror = false;
+    bool additive, mirror = false, beacon = false;
 };
 void append(EffectFrame& frame,const Sprite& s) {
-    if (s.centre.z+length(s.horizontal)+length(s.vertical)<0.1 || !s.texture || s.alpha<=0) return;
+    if (s.centre.z+length(s.horizontal)+length(s.vertical)<0.1 || !s.texture || (!s.beacon && s.alpha<=0)) return;
     const unsigned first=unsigned(frame.vertices.size());
+    const float paintX=s.beacon ? -std::max(1e-4f, s.alpha) : s.alpha;
     const auto vertex=[&](double x,double y,double u,double v) {
         const auto p=s.centre+s.horizontal*x+s.vertical*y;
         frame.vertices.push_back({{float(p.x),float(p.y),float(p.z)},
-            {s.alpha,s.brightness,s.blue},{float(u),float(v)}});
+            {paintX,s.brightness,s.blue},{float(u),float(v)}});
     };
     const auto left=s.mirror?s.u1:s.u0, right=s.mirror?s.u0:s.u1;
     vertex(-1,1,left,s.v0); vertex(1,1,right,s.v0); vertex(-1,-1,left,s.v1);
@@ -167,6 +168,7 @@ EffectFrame& FlightEffects::Build(SURFHANDLE exhaust,SURFHANDLE contrail) {
     oapiCameraRotationMatrix(&camera); oapiCameraGlobalPos(&eye);
     std::vector<Sprite> sprites;
     for (const auto& s:streams_) s->Sprites(sprites,eye,camera,contrail,frame_);
+    const double simt=oapiGetSimTime();
     for (unsigned n=0;n<oapiGetVesselCount();++n) {
         auto* ship=oapiGetVesselInterface(oapiGetVesselByIndex(n));
         for (unsigned i=0;i<ship->GetExhaustCount();++i) {
@@ -182,12 +184,33 @@ EffectFrame& FlightEffects::Build(SURFHANDLE exhaust,SURFHANDLE contrail) {
             const auto side=normal(crossp(sight,axis),normal(crossp(_V(0,1,0),axis),_V(1,0,0)));
             const auto up=normal(crossp(sight,side),_V(0,1,0));
             const auto texture=e.tex?e.tex:exhaust;
-            const float alpha=float(unit(level)*(1-unit(e.modulate)*(.5+.5*std::sin(oapiGetSimTime()*73+i))));
+            const float alpha=float(unit(level)*(1-unit(e.modulate)*(.5+.5*std::sin(simt*73+i))));
             sprites.push_back({nozzle+axis*(e.lsize*.5),side*e.wsize,axis*(-.5*e.lsize),
                 .01,0,.24,1,texture,alpha,1,1,false});
             sprites.push_back({nozzle,side*(7*e.wsize),up*(7*e.wsize),
                 .50390625,.00390625,.99609375,.49609375,texture,alpha,1,1,false});
             ++frame_.flames;
+        }
+        for (oapi::UInt32 idx=0; const BEACONLIGHTSPEC* bls=ship->GetBeacon(idx); ++idx) {
+            if (!bls->active || !bls->pos || !bls->col) continue;
+            if (bls->period>0.0) {
+                double phase=std::fmod(simt+bls->tofs, bls->period);
+                if (phase<0.0) phase+=bls->period;
+                if (phase>bls->duration) continue;
+            }
+            VECTOR3 worldPos;
+            ship->Local2Global(*bls->pos, worldPos);
+            const VECTOR3 c=tmul(camera, worldPos-eye);
+            if (c.z<=0.1) continue;
+            const double cdist=length(c);
+            double size=bls->size;
+            if (cdist>50.0) size*=std::pow(cdist/50.0, bls->falloff);
+            sprites.push_back({c, _V(size,0,0), _V(0,size,0),
+                .50390625,.00390625,.99609375,.49609375,exhaust,
+                float(std::clamp(bls->col->x,0.0,1.0)),
+                float(std::clamp(bls->col->y,0.0,1.0)),
+                float(std::clamp(bls->col->z,0.0,1.0)),
+                true, false, true});
         }
     }
     std::stable_sort(sprites.begin(),sprites.end(),[](const Sprite& a,const Sprite& b){return a.centre.z>b.centre.z;});

@@ -13,6 +13,9 @@ float4 landGrid : register(c40);     // minimum elevation, elevation span, slice
 float4 landAxisU : register(c41);    // camera tangent ZeroAz, geocentric camera radius
 float4 landAxisV : register(c42);    // camera tangent SunAz, sine of horizon angle (AngCtr)
 sampler2D landDiffuse : register(s0);
+sampler2D landMask : register(s1);
+float4 maskUv : register(c43);
+float4 surfaceFlags : register(c44);
 
 float OuterDistance(float r, float outward)
 {
@@ -146,16 +149,50 @@ EarthLand EarthTerrainVS(TILEVERTEX v)
 
 float4 EarthTerrainPS(float4 sc : VPOS, EarthLand f) : COLOR
 {
-    float3 tex = pow(saturate(tex2D(landDiffuse,f.uv).rgb),terrainTone.x)*terrainTone.y;
-    float3 lit = tex*(f.direct.rgb*ShadowSun(sc.xy,f.direct.w)+f.ambient)+f.haze;
-    float3 color = 1-exp(-terrainTone.z*max(0,lit));
+    float3 albedo = tex2D(landDiffuse,f.uv).rgb;
+    float4 m = tex2D(landMask, f.uv * maskUv.xy + maskUv.zw);
+    float3 up = normalize(f.normal);
+    float3 sunDir = -gSun.Dir;
+    float nDotL = max(0.0f, dot(up, sunDir));
+    float water = 1.0f - m.a;
+    float3 glint = 0.0f;
+    if (surfaceFlags.y > 0.5f && water > 0.0f && nDotL > 0.0f) {
+        float3 view = normalize(f.toEye);
+        float nDotV = dot(up, view);
+        if (nDotV > 0.0f) {
+            float3 halfVec = normalize(view + sunDir);
+            float nDotH = dot(up, halfVec);
+            if (nDotH >= 0.7f) {
+                float variance = 0.030f;
+                float cos2 = nDotH * nDotH;
+                float tan2 = max(0.0f, 1.0f / cos2 - 1.0f);
+                float dist = exp(-tan2 / variance) / (3.14159265f * variance * cos2 * cos2);
+                float fresnel = 0.0204f + 0.9796f * pow(saturate(1.0f - dot(view, halfVec)), 5.0f);
+                float lMask = nDotL + sqrt(variance + (1.0f - variance) * nDotL * nDotL);
+                float vMask = nDotV + sqrt(variance + (1.0f - variance) * nDotV * nDotV);
+                float refl = dist * fresnel * nDotL / (lMask * vMask);
+                float3 sunTint = exp(-float3(0.026f, 0.055f, 0.105f) / (nDotL + 0.055f));
+                float3 rawGlint = water * refl * smoothstep(0.0f, 0.012f, nDotL) * sunTint;
+                glint = 1.3f * rawGlint / (1.0f + dot(rawGlint, float3(0.2126f, 0.7152f, 0.0722f)));
+            }
+        }
+    }
+    float3 cityLights = 0.0f;
+    if (surfaceFlags.x > 0.0f) {
+        float night = smoothstep(0.10f, -0.05f, dot(up, sunDir));
+        cityLights = m.rgb * night * surfaceFlags.x;
+    }
+    float shadow = ShadowSun(sc.xy, f.direct.w);
+    float3 tex = pow(saturate(albedo),terrainTone.x)*terrainTone.y;
+    float3 lit = tex*(f.direct.rgb*shadow+f.ambient)+f.haze;
+    float3 color = 1-exp(-terrainTone.z*max(0,lit)) + glint*shadow + cityLights;
     if (orbitParams.x > 0) {
         float3 ray = -normalize(f.toEye);
-        float3 ground = earthGround(tex2D(landDiffuse,f.uv).rgb,f.normal,orbitSun.xyz,orbitFog,
-                                    f.direct.w*.001);
+        float3 ground = earthGround(albedo,f.normal,orbitSun.xyz,orbitFog,
+                                    f.direct.w*.001) + glint + cityLights;
         color = lerp(color,OnDisc(ray,ground),orbitParams.x);
     }
     if (lampCount.x > 0)
-        color = LitByVessels(color, f.toEye, f.normal, tex2D(landDiffuse,f.uv).rgb, float3(0,0,0), 0);
+        color = LitByVessels(color, f.toEye, f.normal, albedo, float3(0,0,0), 0);
     return float4(color,1);
 }

@@ -165,21 +165,108 @@ TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, c
     throw std::runtime_error("Surface tile has no usable ancestor in " + filename.string());
 }
 
+void ExpandBc1MaskToRgba(TextureData& image)
+{
+    if (image.format != SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM || image.blockBytes != 8 || image.levels != 1 ||
+        image.width < 4 || image.height < 4 || (image.width % 4) != 0 || (image.height % 4) != 0)
+        return;
+    const unsigned blocksX = image.width / 4;
+    const unsigned blocksY = image.height / 4;
+    if (image.pixels.size() < std::size_t(blocksX) * blocksY * 8) return;
+    std::vector<std::uint8_t> rgba(std::size_t(image.width) * image.height * 4);
+    const auto unpack565 = [](unsigned bits) -> std::array<int, 3> {
+        const int r5 = int((bits >> 11) & 31);
+        const int g6 = int((bits >> 5) & 63);
+        const int b5 = int(bits & 31);
+        return {(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)};
+    };
+    for (unsigned by = 0; by < blocksY; ++by) {
+        for (unsigned bx = 0; bx < blocksX; ++bx) {
+            const auto* block = image.pixels.data() + (std::size_t(by) * blocksX + bx) * 8;
+            const unsigned first = block[0] | (unsigned(block[1]) << 8);
+            const unsigned second = block[2] | (unsigned(block[3]) << 8);
+            const auto c0 = unpack565(first);
+            const auto c1 = unpack565(second);
+            std::array<std::array<std::uint8_t, 4>, 4> pal{};
+            pal[0] = {std::uint8_t(c0[0]), std::uint8_t(c0[1]), std::uint8_t(c0[2]), 255};
+            pal[1] = {std::uint8_t(c1[0]), std::uint8_t(c1[1]), std::uint8_t(c1[2]), 255};
+            if (first > second) {
+                pal[2] = {std::uint8_t((2 * c0[0] + c1[0] + 1) / 3), std::uint8_t((2 * c0[1] + c1[1] + 1) / 3),
+                          std::uint8_t((2 * c0[2] + c1[2] + 1) / 3), 255};
+                pal[3] = {std::uint8_t((c0[0] + 2 * c1[0] + 1) / 3), std::uint8_t((c0[1] + 2 * c1[1] + 1) / 3),
+                          std::uint8_t((c0[2] + 2 * c1[2] + 1) / 3), 255};
+            } else {
+                pal[2] = {std::uint8_t((c0[0] + c1[0] + 1) / 2), std::uint8_t((c0[1] + c1[1] + 1) / 2),
+                          std::uint8_t((c0[2] + c1[2] + 1) / 2), 255};
+                pal[3] = {0, 0, 0, 0};
+            }
+            for (unsigned j = 0; j < 4; ++j) {
+                const unsigned codes = block[4 + j];
+                const unsigned y = by * 4 + j;
+                for (unsigned i = 0; i < 4; ++i) {
+                    const auto& c = pal[(codes >> (2 * i)) & 3];
+                    auto* dst = rgba.data() + (std::size_t(y) * image.width + bx * 4 + i) * 4;
+                    dst[0] = c[0]; dst[1] = c[1]; dst[2] = c[2]; dst[3] = c[3];
+                }
+            }
+        }
+    }
+    image.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    image.blockBytes = 0;
+    image.pixels = std::move(rgba);
+}
+
+std::optional<TileTexture> LoadOptionalMaskTile(ZTreeMgr* archive, const std::filesystem::path& filename,
+    const TileKey& key, TileTextureCache* cache = nullptr)
+{
+    if (!archive) return {};
+    for (int level = key.level, stride = 1; level >= 4; --level, stride *= 2) {
+        const TileKey sourceKey{level, key.row / stride, key.column / stride};
+        const auto idx = archive->Idx(sourceKey.level, sourceKey.row, sourceKey.column);
+        if (idx == UINT32_MAX || archive->NodeSizeInflated(idx) == 0) continue;
+        const float u = float(key.column % stride) / stride;
+        const float v = float(key.row % stride) / stride;
+        const float scale = 1.0f / stride;
+        if (cache) {
+            if (const auto* cached = cache->Find(sourceKey))
+                return TileTexture{*cached, u, v, scale};
+        }
+        unsigned char* raw = nullptr;
+        const auto size = archive->ReadData(idx, &raw);
+        const auto release = [archive](unsigned char* ptr) { archive->ReleaseData(ptr); };
+        const std::unique_ptr<unsigned char, decltype(release)> data(raw, release);
+        if (!size) continue;
+        const auto label = filename.string() + " [" + std::to_string(sourceKey.level) + "/" +
+            std::to_string(sourceKey.row) + "/" + std::to_string(sourceKey.column) + "]";
+        auto image = DecodeDds(std::vector<std::uint8_t>(raw, raw + size), label);
+        // GenerateTerrainMipChain drops BC1 1-bit alpha on mip >= 1, turning ocean into land.
+        ExpandBc1MaskToRgba(image);
+        GenerateTerrainMipChain(image);
+        if (cache) cache->Put(sourceKey, image);
+        return TileTexture{std::move(image), u, v, scale};
+    }
+    return {};
+}
+
 } // namespace
 
 // The worker owns its archive cursor. Jobs contain body-fixed geometry and
 // sampled elevations, so no SDK or GPU calls cross threads.
 class RunwayTerrain::Loader {
 public:
-    Loader(std::filesystem::path filename, std::filesystem::path imagery)
+    Loader(std::filesystem::path filename, std::filesystem::path maskFilename, std::filesystem::path imagery)
     {
         const unsigned workerCount = std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 2u, 4u);
         threads_.reserve(workerCount);
         for (unsigned i = 0; i < workerCount; ++i) {
-            threads_.emplace_back([this, filename, imagery] {
+            threads_.emplace_back([this, filename, maskFilename, imagery] {
                 try {
                     auto archive = ZTreeMgr::OpenArchiveFile(filename, ZTreeMgr::LAYER_SURF);
+                    std::unique_ptr<ZTreeMgr> maskArchive;
+                    if (!maskFilename.empty() && std::filesystem::is_regular_file(maskFilename))
+                        maskArchive = ZTreeMgr::OpenArchiveFile(maskFilename, ZTreeMgr::LAYER_MASK);
                     TileTextureCache cache;
+                    TileTextureCache maskCache;
                     std::unique_lock lock(mutex_);
                     while (true) {
                         wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
@@ -188,7 +275,8 @@ public:
                         jobs_.pop_front();
                         active_.insert(job.key);
                         lock.unlock();
-                        Prepared result = BuildTile(std::move(job), *archive, filename, imagery, &cache);
+                        Prepared result = BuildTile(std::move(job), *archive, filename, imagery, &cache,
+                            maskArchive.get(), maskFilename, &maskCache);
                         lock.lock();
                         active_.erase(result.key);
                         if (wanted_.count(result.key)) ready_.push_back(std::move(result));
@@ -300,7 +388,12 @@ void RunwayTerrain::Open(OBJHANDLE body, const std::string& name, const std::fil
             throw std::runtime_error("Kennedy imagery directory does not exist: " + imagery_.string());
     }
     archive_ = ZTreeMgr::OpenArchiveFile(filename_, ZTreeMgr::LAYER_SURF);
-    loader_ = std::make_unique<Loader>(filename_, imagery_);
+    const auto candidateMask = filename_.parent_path() / "Mask.tree";
+    if (std::filesystem::is_regular_file(candidateMask)) {
+        maskFilename_ = candidateMask;
+        maskArchive_ = ZTreeMgr::OpenArchiveFile(maskFilename_, ZTreeMgr::LAYER_MASK);
+    }
+    loader_ = std::make_unique<Loader>(filename_, maskFilename_, imagery_);
     elevationCache_ = InitTileCache(128);
     Reanchor(origin);
     const auto* maxLevPtr = static_cast<const oapi::UInt32*>(oapiGetObjectParam(body_, OBJPRM_PLANET_SURFACEMAXLEVEL));
@@ -341,6 +434,8 @@ void RunwayTerrain::Close()
     sampling_.reset();
     tiles_.clear();
     archive_.reset();
+    maskArchive_.reset();
+    maskFilename_.clear();
     imagery_.clear();
     visible_.clear();
     wanted_.clear();
@@ -508,7 +603,8 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
         if (hardCut || (sampling_ && !wanted_.count(sampling_->key))) sampling_.reset();
 
         for (const auto& key : roots_) {
-            if (!tiles_.count(key)) publish(BuildTile(StartTile(key), *archive_, filename_, imagery_));
+            if (!tiles_.count(key)) publish(BuildTile(StartTile(key), *archive_, filename_, imagery_, nullptr,
+                maskArchive_.get(), maskFilename_, nullptr));
         }
         pending_.clear();
         for (const auto& key : wanted_) {
@@ -647,7 +743,8 @@ void RunwayTerrain::SampleRow(Job& job)
 }
 
 RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
-    const std::filesystem::path& filename, const std::filesystem::path& imagery, TileTextureCache* cache)
+    const std::filesystem::path& filename, const std::filesystem::path& imagery, TileTextureCache* cache,
+    ZTreeMgr* maskArchive, const std::filesystem::path& maskFilename, TileTextureCache* maskCache)
 {
     const auto& key = job.key;
     auto& tile = job.tile;
@@ -665,6 +762,11 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
     }
     if (!tile.regionalImagery) texture = LoadTile(archive, filename, key, cache);
     mesh.texture = std::move(texture.image);
+    if (auto mask = LoadOptionalMaskTile(maskArchive, maskFilename, key, maskCache)) {
+        mesh.maskTexture = std::move(mask->image);
+        const float ratio = mask->scale / texture.scale;
+        mesh.maskUv = {ratio, ratio, mask->u - texture.u * ratio, mask->v - texture.v * ratio};
+    }
     mesh.origin = tile.origin;
     const auto steps = tile.divisions;
     const auto stride = steps + 1;
@@ -919,10 +1021,22 @@ BodyView RunwayTerrain::View(unsigned width, unsigned height) const
     view.ground = local_;
     const auto sun = body.ToLocal(SunPosition());
     view.sun = Scale(sun, 1.0 / std::sqrt(Dot(sun, sun)));
-    if (*static_cast<const bool*>(oapiGetObjectParam(body_, OBJPRM_PLANET_HASCLOUDS))) {
+    const bool allowClouds =
+#ifndef _WIN32
+        *static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_CLOUDS));
+#else
+        true;
+#endif
+    if (allowClouds && *static_cast<const bool*>(oapiGetObjectParam(body_, OBJPRM_PLANET_HASCLOUDS))) {
         view.cloudAltitude = *static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDALT));
         view.cloudRotation = *static_cast<const double*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDROTATION));
-        view.cloudShadow = 1.0 - *static_cast<const float*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDSHADOWCOL));
+        const bool cloudShadows =
+#ifndef _WIN32
+            *static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_CLOUDSHADOWS));
+#else
+            true;
+#endif
+        view.cloudShadow = cloudShadows ? 1.0 - *static_cast<const float*>(oapiGetObjectParam(body_, OBJPRM_PLANET_CLOUDSHADOWCOL)) : 0.0;
     }
     view.radius = radius_;
     view.altitude = std::sqrt(Dot(view.camera.origin, view.camera.origin)) - radius_;

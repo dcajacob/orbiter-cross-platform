@@ -70,7 +70,8 @@ private:
     Job StartTile(const TileKey&) const;
     void SampleRow(Job&);
     static Prepared BuildTile(Job, ZTreeMgr&, const std::filesystem::path&, const std::filesystem::path&,
-        TileTextureCache* = nullptr);
+        TileTextureCache* = nullptr, ZTreeMgr* maskArchive = nullptr, const std::filesystem::path& maskPath = {},
+        TileTextureCache* maskCache = nullptr);
     void PrioritizePending(const BodyView& view, double longitude, double latitude, double altitude,
         double focal, double horizonCosine);
     void CollectVisible(const TileKey&, std::set<TileKey>&) const;
@@ -83,8 +84,10 @@ private:
     int maxLevel_ = 19;
     TileKey requested_{0, 0, 0};
     std::filesystem::path filename_;
+    std::filesystem::path maskFilename_;
     std::filesystem::path imagery_;
     std::unique_ptr<ZTreeMgr> archive_;
+    std::unique_ptr<ZTreeMgr> maskArchive_;
     std::vector<ElevationTile>* elevationCache_ = nullptr;
     std::map<TileKey, Tile> tiles_;
     std::set<TileKey> visible_, wanted_;

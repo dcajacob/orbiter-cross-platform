@@ -57,6 +57,7 @@ struct SceneUniform {
     float lighting[4]{1.0f, 0.0f, 0.0f, 0.0f}; // sunVisibility, ambientFill, globalAmbient, unused
     std::array<float, 4> sunColor{1.0f, 1.0f, 1.0f, 1.0f};
     std::array<float, 4> hazeColor{0.42f, 0.61f, 0.80f, 0.0f};
+    std::array<float, 4> maskUv{1.0f, 1.0f, 0.0f, 0.0f};
 };
 
 struct LegacyBodyDraw {
@@ -136,6 +137,8 @@ struct TileKey {
 struct TerrainMesh {
     VECTOR3 origin{}; // body-fixed centre. Vertices are relative to this point.
     TextureData texture;
+    TextureData maskTexture;
+    std::array<float, 4> maskUv{1.0f, 1.0f, 0.0f, 0.0f};
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
 };
@@ -226,6 +229,7 @@ private:
     };
     std::map<OBJHANDLE, CloudMaps> cloudMaps_;
     SDL_GPUTexture* emptyCloud_ = nullptr;
+    SDL_GPUTexture* emptyMask_ = nullptr;
     void BindCloudMap(SDL_GPURenderPass*, OBJHANDLE, unsigned slot, bool orbital);
     bool guiInitialized_ = false;
     bool guiDrawPending_ = false;
@@ -288,11 +292,13 @@ private:
         SDL_GPUBuffer* vertices = nullptr;
         SDL_GPUBuffer* indices = nullptr;
         SDL_GPUTexture* texture = nullptr;
+        SDL_GPUTexture* maskTexture = nullptr;
+        std::array<float, 4> maskUv{1.0f, 1.0f, 0.0f, 0.0f};
         unsigned indexCount = 0;
         bool visible = false, inView = false;
         Bounds bounds;
     };
-    void DrawTile(SDL_GPURenderPass*, const GroundTile&);
+    void DrawTile(SDL_GPURenderPass*, const GroundTile&, bool bindMask = false);
     struct Ship {
         GpuMesh mesh;
         SDL_GPUTransferBuffer* poseUpload = nullptr;

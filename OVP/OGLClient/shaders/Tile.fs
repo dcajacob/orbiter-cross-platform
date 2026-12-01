@@ -3,6 +3,9 @@
 #include LogDepth.inc
 #include OceanGlint.inc
 
+uniform bool u_HasNightLights;
+uniform float u_NightLightBrt;
+
 layout(location = 0) out vec4 color;
 
 in vec2 TexCoord;
@@ -32,15 +35,22 @@ void main()
         }
 
         cTex.rgb*=l;//clamp(l, 0.0, 1.0);
-        if (u_HasWaterMask && lights[0].enabled == 1) {
-            // Stock surface masks store land in alpha. Take derivatives
-            // before branching on the texture so shoreline quads filter correctly.
+        if (u_HasWaterMask || u_HasNightLights) {
+            // Stock surface masks store land in alpha and night lights in RGB.
+            // Take derivatives before branching on the texture so shorelines filter cleanly.
             vec3 dx = dFdx(FragPos);
             vec3 dy = dFdy(FragPos);
-            float water = 1.0 - texture(u_WaterMask, TexCoord).a;
-            if (water > 0.0)
-                cTex.rgb += water * lights[0].dcvDiffuse.rgb *
-                            oceanGlint(FragPos, viewDir, normalize(-lights[0].dvDirection), dx, dy);
+            vec4 mask = texture(u_WaterMask, TexCoord);
+            if (u_HasWaterMask && lights[0].enabled == 1) {
+                float water = 1.0 - mask.a;
+                if (water > 0.0)
+                    cTex.rgb += water * lights[0].dcvDiffuse.rgb *
+                                oceanGlint(FragPos, viewDir, normalize(-lights[0].dvDirection), dx, dy);
+            }
+            if (u_HasNightLights && lights[0].enabled == 1) {
+                float night = smoothstep(0.10, -0.05, dot(norm, normalize(-lights[0].dvDirection)));
+                cTex.rgb += mask.rgb * night * u_NightLightBrt;
+            }
         }
     }
 	cTex.rgb += u_bgcol;

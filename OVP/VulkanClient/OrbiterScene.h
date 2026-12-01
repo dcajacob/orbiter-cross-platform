@@ -94,6 +94,7 @@ public:
     int SetMeshMaterial(DEVMESHHANDLE, int, const MATERIAL*);
     bool SetMeshTexture(DEVMESHHANDLE, int, SURFHANDLE);
     void UpdateAttachmentPoses();
+    void VisualEvent(OBJHANDLE obj, VISHANDLE vis, oapi::UInt32 msg, std::uintptr_t context);
     void RemoveVessel(OBJHANDLE) noexcept;
     bool Present(unsigned width, unsigned height, bool vesselShadows, const std::vector<CockpitDisplay>& = {});
     std::string FlightTitle() const;
