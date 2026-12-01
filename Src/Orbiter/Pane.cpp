@@ -65,9 +65,8 @@ Pane::Pane (oapi::GraphicsClient *gclient, HWND hwnd, int width, int height, int
 	
 	i = g_pOrbiter->Cfg()->CfgInstrumentPrm.bMfdPow2;
 	if (i == 2) {
-		DWORD val;
-		gc->clbkGetRenderParam (RP_REQUIRETEXPOW2, &val);
-		mfdsize_pow2 = (val > 0);
+		DWORD val = 0;
+		mfdsize_pow2 = gc && gc->clbkGetRenderParam (RP_REQUIRETEXPOW2, &val) && (val > 0);
 	} else mfdsize_pow2 = (i > 0);
 	mfd_hires_threshold = g_pOrbiter->Cfg()->CfgInstrumentPrm.MfdHiresThreshold;
 	mfd_vc_size = g_pOrbiter->Cfg()->CfgInstrumentPrm.VCMFDSize;
