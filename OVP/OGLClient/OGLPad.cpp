@@ -444,10 +444,25 @@ void OGLPad::LineTo (int x, int y)
 
 void OGLPad::Rectangle (int x0, int y0, int x1, int y1)
 {
-    nvgBeginPath(s_nvg);
-    nvgRect(s_nvg, std::min(x0, x1) + m_xOrigin, std::min(y0, y1) + m_yOrigin, std::abs(x1-x0), std::abs(y1-y0));
-	nvgStrokeFromBrush();
-	nvgStrokeFromPen();
+    if (x0 == x1 || y0 == y1) return;
+    const float x = float(std::min(x0, x1) + m_xOrigin);
+    const float y = float(std::min(y0, y1) + m_yOrigin);
+    const float w = float(std::abs(x1 - x0));
+    const float h = float(std::abs(y1 - y0));
+    if (cbrush) {
+        nvgBeginPath(s_nvg);
+        nvgRect(s_nvg, x, y, w, h);
+        nvgStrokeFromBrush();
+    }
+    if (cpen && cpen->m_Style != 0) {
+        nvgBeginPath(s_nvg);
+        if (w > 1.0f && h > 1.0f) {
+            nvgRect(s_nvg, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f);
+        } else {
+            nvgRect(s_nvg, x, y, w, h);
+        }
+        nvgStrokeFromPen();
+    }
 }
 
 void OGLPad::Ellipse (int x0, int y0, int x1, int y1)

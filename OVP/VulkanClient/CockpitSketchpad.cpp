@@ -111,13 +111,21 @@ public:
         }
     }
     void Rectangle(int x0,int y0,int x1,int y1) override {
+        if (x0 == x1 || y0 == y1) return;
+        const int left = std::min(x0, x1), right = std::max(x0, x1);
+        const int top = std::min(y0, y1), bottom = std::max(y0, y1);
         if (brush_) {
             color(brush_->color);
-            const int left = std::min(x0, x1), top = std::min(y0, y1);
-            const SDL_FRect box{float(ox_+left),float(oy_+top),float(std::abs(x1-x0)),float(std::abs(y1-y0))};
+            const SDL_FRect box{float(ox_+left),float(oy_+top),float(right-left),float(bottom-top)};
             SDL_RenderFillRect(renderer_.get(),&box);
         }
-        Line(x0,y0,x1,y0); Line(x1,y0,x1,y1); Line(x1,y1,x0,y1); Line(x0,y1,x0,y0);
+        // Match Win32 GDI / D3D9Pad Rectangle: right and bottom are exclusive,
+        // so the outline sits on [left, right-1] x [top, bottom-1].
+        const int r = right - 1, b = bottom - 1;
+        Line(left, top, r, top);
+        Line(r, top, r, b);
+        Line(r, b, left, b);
+        Line(left, b, left, top);
     }
     void Ellipse(int x0,int y0,int x1,int y1) override {
         const double rx=(x1-x0)*0.5, ry=(y1-y0)*0.5;
