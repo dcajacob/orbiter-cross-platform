@@ -155,6 +155,7 @@ float4 EarthTerrainPS(float4 sc : VPOS, EarthLand f) : COLOR
     float3 sunDir = -gSun.Dir;
     float nDotL = max(0.0f, dot(up, sunDir));
     float water = 1.0f - m.a;
+    float3 rawGlint = 0.0f;
     float3 glint = 0.0f;
     if (surfaceFlags.y > 0.5f && water > 0.0f && nDotL > 0.0f) {
         float3 view = normalize(f.toEye);
@@ -163,7 +164,7 @@ float4 EarthTerrainPS(float4 sc : VPOS, EarthLand f) : COLOR
             float3 halfVec = normalize(view + sunDir);
             float nDotH = dot(up, halfVec);
             if (nDotH >= 0.7f) {
-                float variance = 0.030f;
+                float variance = surfaceFlags.z > 0.0f ? surfaceFlags.z : 0.030f;
                 float cos2 = nDotH * nDotH;
                 float tan2 = max(0.0f, 1.0f / cos2 - 1.0f);
                 float dist = exp(-tan2 / variance) / (3.14159265f * variance * cos2 * cos2);
@@ -172,7 +173,7 @@ float4 EarthTerrainPS(float4 sc : VPOS, EarthLand f) : COLOR
                 float vMask = nDotV + sqrt(variance + (1.0f - variance) * nDotV * nDotV);
                 float refl = dist * fresnel * nDotL / (lMask * vMask);
                 float3 sunTint = exp(-float3(0.026f, 0.055f, 0.105f) / (nDotL + 0.055f));
-                float3 rawGlint = water * refl * smoothstep(0.0f, 0.012f, nDotL) * sunTint;
+                rawGlint = water * refl * smoothstep(0.0f, 0.012f, nDotL) * sunTint;
                 glint = 1.3f * rawGlint / (1.0f + dot(rawGlint, float3(0.2126f, 0.7152f, 0.0722f)));
             }
         }
@@ -188,8 +189,8 @@ float4 EarthTerrainPS(float4 sc : VPOS, EarthLand f) : COLOR
     float3 color = 1-exp(-terrainTone.z*max(0,lit)) + glint*shadow + cityLights;
     if (orbitParams.x > 0) {
         float3 ray = -normalize(f.toEye);
-        float3 ground = earthGround(albedo,f.normal,orbitSun.xyz,orbitFog,
-                                    f.direct.w*.001) + glint + cityLights;
+        float3 ground = earthGroundLit(albedo, rawGlint + cityLights, f.normal, orbitSun.xyz, orbitFog,
+                                       f.direct.w*.001);
         color = lerp(color,OnDisc(ray,ground),orbitParams.x);
     }
     if (lampCount.x > 0)

@@ -593,7 +593,8 @@ struct Scene::Device {
         const auto& visual = production::GetNativeRenderContext().configuration->CfgVisualPrm;
         const Color surfaceFlags{
             visual.bNightlights ? float(std::max(0.0, visual.LightBrightness)) : 0.0f,
-            visual.bWaterreflect ? 1.0f : 0.0f, 0.0f, 0.0f};
+            visual.bWaterreflect ? 1.0f : 0.0f,
+            visual.bSpecularRipple ? 0.032268f : 0.030f, 0.0f};
         for (auto& [key, tile] : layer) {
             if (!tile.visible || !tile.mesh.vertices) continue;
             const auto offset = Subtract(tile.origin, earth.camera.origin);

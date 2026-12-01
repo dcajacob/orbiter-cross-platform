@@ -45,25 +45,38 @@ def main():
     frames = {k: picture(args.flights / k / "atlantis", k, "atlantis") for k in LANES}
     offsets = horizon_offsets(prior["d3d9"])
     cloud = prior["opengl"].crop(EARTH)
+    live_cloud = frames["opengl"].crop(EARTH)
     haze = band(prior["opengl"], offsets, -65, -6)
     limb = band(prior["vulkan"], offsets, 10, 35)
     cloud_detail = detail(prior["opengl"])
 
-    def measure(image):
-        return {
+    def measure(image, include_live=False):
+        entry = {
             "cloud_rms": rms(image.crop(EARTH), cloud),
             "inner_haze_rms": rms(band(image, offsets, -65, -6), haze),
             "outer_limb_rms": rms(band(image, offsets, 10, 35), limb),
             "cloud_detail_correlation": correlation(detail(image), cloud_detail),
             "cloud_field_mean_rgb": ImageStat.Stat(image.crop(EARTH)).mean,
         }
+        if include_live:
+            entry["cloud_rms_vs_opengl"] = rms(image.crop(EARTH), live_cloud)
+        return entry
 
     before = {k: measure(image) for k, image in prior.items()}
-    after = {k: measure(image) for k, image in frames.items()}
-    # Absolute 8-bit error limits leave room for driver filtering differences.
-    passed = all(v["cloud_rms"] <= 6 and v["inner_haze_rms"] <= 6 and
-                 v["outer_limb_rms"] <= 2.5 and v["cloud_detail_correlation"] >= 0.60
-                 for v in after.values())
+    after = {k: measure(image, include_live=True) for k, image in frames.items()}
+    # prior["opengl"] predates ocean glint (d12e4657); guard OpenGL against historical
+    # drift while enforcing tight cross-engine orbital Earth + ocean glint parity.
+    passed = (
+        after["opengl"]["cloud_rms"] <= 6
+        and all(
+            v["cloud_rms"] <= 8
+            and v["cloud_rms_vs_opengl"] <= 6
+            and v["inner_haze_rms"] <= 6
+            and v["outer_limb_rms"] <= 2.5
+            and v["cloud_detail_correlation"] >= 0.60
+            for v in after.values()
+        )
+    )
     report = {"passed": passed, "frame_seconds": 10, "cloud_rectangle": EARTH,
               "scanlines_inclusive": [460, 670], "haze_offsets_half_open": [-65, -6],
               "limb_offsets_half_open": [10, 35], "before": before, "after": after}

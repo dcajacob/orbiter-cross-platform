@@ -78,6 +78,12 @@ vec3 earthGround(vec3 texel, vec3 normal, vec3 sun, vec4 fog, float forwardKm) {
     raw = mix(fog.rgb,raw,exp(-fog.w*max(0.0,forwardKm)));
     return 1.3*raw/(1.0+dot(raw,vec3(0.2126,0.7152,0.0722)));
 }
+
+vec3 earthGroundLit(vec3 texel, vec3 extra, vec3 normal, vec3 sun, vec4 fog, float forwardKm) {
+    vec3 raw = texel*max(0.0,dot(normalize(normal),sun)) + extra;
+    raw = mix(fog.rgb,raw,exp(-fog.w*max(0.0,forwardKm)));
+    return 1.3*raw/(1.0+dot(raw,vec3(0.2126,0.7152,0.0722)));
+}
 #ifdef EARTH_HLSL
 #undef vec3
 #undef vec4

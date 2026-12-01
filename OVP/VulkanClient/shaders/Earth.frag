@@ -28,6 +28,7 @@ void main() {
             cloudTransmission -= air.clouds.w * cloudDensity(groundPoint + distanceToCloud * air.sunlight.xyz);
     }
     ground *= cloudTransmission;
+    vec3 rawGlint = vec3(0.0);
     vec3 glint = vec3(0.0);
     float water = 1.0 - mask.a;
     if (air.surfaceFlags.y > 0.5 && water > 0.0 && day > 0.0) {
@@ -37,7 +38,7 @@ void main() {
             vec3 halfVec = normalize(view + air.sunlight.xyz);
             float nDotH = dot(up, halfVec);
             if (nDotH >= 0.7) {
-                float variance = 0.030;
+                float variance = air.surfaceFlags.z > 0.0 ? air.surfaceFlags.z : 0.030;
                 float cos2 = nDotH * nDotH;
                 float tan2 = max(0.0, 1.0 / cos2 - 1.0);
                 float dist = exp(-tan2 / variance) / (3.14159265 * variance * cos2 * cos2);
@@ -46,7 +47,7 @@ void main() {
                 float vMask = nDotV + sqrt(variance + (1.0 - variance) * nDotV * nDotV);
                 float refl = dist * fresnel * day / (lMask * vMask);
                 vec3 sunTint = exp(-vec3(0.026, 0.055, 0.105) / (day + 0.055));
-                vec3 rawGlint = water * refl * smoothstep(0.0, 0.012, day) * sunTint * cloudTransmission;
+                rawGlint = water * refl * smoothstep(0.0, 0.012, day) * sunTint * cloudTransmission;
                 glint = 1.3 * rawGlint / (1.0 + dot(rawGlint, vec3(0.2126, 0.7152, 0.0722)));
             }
         }
@@ -59,9 +60,9 @@ void main() {
     ground += glint + cityLights;
     vec3 orbitalGround = vec3(0);
     if (air.orbital.x > 0.0) {
-        orbitalGround = earthGround(rawAlbedo * cloudTransmission, surfaceNormal, air.sunlight.xyz,
-                                    air.fog, rangeKm * dot(ray, air.forward.xyz));
-        orbitalGround += glint + cityLights;
+        orbitalGround = earthGroundLit(rawAlbedo * cloudTransmission, rawGlint + cityLights,
+                                       surfaceNormal, air.sunlight.xyz,
+                                       air.fog, rangeKm * dot(ray, air.forward.xyz));
     }
     ground = LitByVessels(ground, toEye, surfaceNormal, rawAlbedo, vec3(0), 0);
     vec3 lit = vec3(0);

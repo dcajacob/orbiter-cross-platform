@@ -956,7 +956,7 @@ AirUniform Atmosphere(const BodyView& view, const std::array<float, 4>& distantB
     air.scatter = view.atmScatter;
     air.airColor = view.atmColor;
     air.distantBg = distantBg;
-    bool lightsOn = false, reflectOn = false;
+    bool lightsOn = false, reflectOn = false, rippleOn = false;
     double lightBrt = 1.0;
 #ifndef _WIN32
     if (const auto* p = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_SURFACELIGHTS)))
@@ -965,8 +965,11 @@ AirUniform Atmosphere(const BodyView& view, const std::array<float, 4>& distantB
         lightBrt = *p;
     if (const auto* p = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_SURFACEREFLECT)))
         reflectOn = *p;
+    if (const auto* p = static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_SURFACERIPPLE)))
+        rippleOn = *p;
 #endif
-    air.surfaceFlags = {lightsOn ? float(std::max(0.0, lightBrt)) : 0.0f, reflectOn ? 1.0f : 0.0f, 0.0f, 0.0f};
+    const float glintVariance = rippleOn ? 0.032268f : 0.030f;
+    air.surfaceFlags = {lightsOn ? float(std::max(0.0, lightBrt)) : 0.0f, reflectOn ? 1.0f : 0.0f, glintVariance, 0.0f};
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
