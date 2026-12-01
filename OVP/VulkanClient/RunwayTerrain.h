@@ -13,6 +13,8 @@ struct ElevationTile;
 
 namespace orbiter::vulkan {
 
+struct TileTextureCache;
+
 struct TerrainUpdate {
     unsigned staged = 0;
     unsigned imagery = 0;
@@ -66,7 +68,10 @@ private:
     class Loader;
     Job StartTile(const TileKey&) const;
     void SampleRow(Job&);
-    static Prepared BuildTile(Job, ZTreeMgr&, const std::filesystem::path&, const std::filesystem::path&);
+    static Prepared BuildTile(Job, ZTreeMgr&, const std::filesystem::path&, const std::filesystem::path&,
+        TileTextureCache* = nullptr);
+    void PrioritizePending(const BodyView& view, double longitude, double latitude, double altitude,
+        double focal, double horizonCosine);
     void CollectVisible(const TileKey&, std::set<TileKey>&) const;
     void RetainTiles(Scene&);
     const Tile* FindTile(double lng, double lat) const;
@@ -84,6 +89,8 @@ private:
     std::set<TileKey> visible_, wanted_;
     const std::array<TileKey, 2> roots_{{{4, 0, 0}, {4, 0, 1}}};
     double selectedAltitude_ = -1, selectedFocal_ = 0;
+    VECTOR3 prioritizedForward_{0, 0, 0};
+    size_t priorityImageryRemaining_ = 0;
     std::deque<TileKey> pending_;
     std::optional<Job> sampling_;
     std::unique_ptr<Loader> loader_;

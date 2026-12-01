@@ -10,15 +10,38 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <tuple>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 
 namespace orbiter::vulkan {
+
+struct TileTextureCache {
+    static constexpr std::size_t capacity = 16;
+    std::deque<std::pair<TileKey, TextureData>> entries;
+
+    const TextureData* Find(const TileKey& key) const
+    {
+        for (const auto& [cachedKey, image] : entries) {
+            if (cachedKey == key) return &image;
+        }
+        return nullptr;
+    }
+
+    void Put(const TileKey& key, const TextureData& image)
+    {
+        if (Find(key)) return;
+        if (entries.size() >= capacity) entries.pop_front();
+        entries.emplace_back(key, image);
+    }
+};
+
 namespace {
 
 constexpr double pi = 3.14159265358979323846;
@@ -78,23 +101,65 @@ double ProjectedSize(const TileKey& key, double lng, double lat, double altitude
     return radius * angle * focal / range;
 }
 
+bool HasArchiveChildren(ZTreeMgr& archive, const TileKey& parent)
+{
+    const auto idx = archive.Idx(parent.level, parent.row, parent.column);
+    if (idx == UINT32_MAX || idx >= archive.TOC().size()) return false;
+    const auto& node = archive.TOC()[idx];
+    return std::any_of(std::begin(node.child), std::end(node.child),
+        [](std::uint32_t child) { return child != UINT32_MAX; });
+}
+
+bool TileInView(const TileKey& key, const BodyView& view, double radius, double maxElevation, double* alignment)
+{
+    const double angle = TileAngle(key.level);
+    const double lat = pi / 2 - (key.row + 0.5) * angle;
+    const double lng = -pi + (key.column + 0.5) * angle;
+    const VECTOR3 center = Scale(Radial(lng, lat), radius + 0.5 * maxElevation);
+    const VECTOR3 offset = Subtract(center, view.camera.origin);
+    const double cx = Dot(offset, view.camera.axes[0]);
+    const double cy = Dot(offset, view.camera.axes[1]);
+    const double cz = Dot(offset, view.camera.axes[2]);
+    const double dist = std::sqrt(Dot(offset, offset));
+    if (alignment) *alignment = dist > 1e-6 ? cz / dist : 1.0;
+    if (key.level <= 5 || view.horizontal <= 0.0 || view.vertical <= 0.0) return true;
+    const double halfDiag = std::min(pi, 0.5 * std::sqrt(2.0) * angle);
+    const double bound = 2.0 * (radius + maxElevation) * std::sin(0.5 * halfDiag) + 1.5 * maxElevation;
+    if (cz + bound < 0.0) return false;
+    if (std::abs(view.horizontal * cx) > cz + bound * std::hypot(view.horizontal, 1.0)) return false;
+    if (std::abs(view.vertical * cy) > cz + bound * std::hypot(view.vertical, 1.0)) return false;
+    return true;
+}
+
 struct TileTexture {
     TextureData image;
     float u, v, scale;
 };
 
-TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, const TileKey& key)
+TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, const TileKey& key,
+    TileTextureCache* cache = nullptr)
 {
     for (int level = key.level, stride = 1; level >= 4; --level, stride *= 2) {
+        const TileKey sourceKey{level, key.row / stride, key.column / stride};
+        const auto idx = archive.Idx(sourceKey.level, sourceKey.row, sourceKey.column);
+        if (idx == UINT32_MAX || archive.NodeSizeInflated(idx) == 0) continue;
+        const float u = float(key.column % stride) / stride;
+        const float v = float(key.row % stride) / stride;
+        const float scale = 1.0f / stride;
+        if (cache) {
+            if (const auto* cached = cache->Find(sourceKey))
+                return {*cached, u, v, scale};
+        }
         unsigned char* raw = nullptr;
-        const auto size = archive.ReadData(level, key.row / stride, key.column / stride, &raw);
+        const auto size = archive.ReadData(idx, &raw);
         const auto release = [&archive](unsigned char* ptr) { archive.ReleaseData(ptr); };
         const std::unique_ptr<unsigned char, decltype(release)> data(raw, release);
         if (!size) continue;
-        const auto label = filename.string() + " [" + std::to_string(level) + "/" +
-            std::to_string(key.row / stride) + "/" + std::to_string(key.column / stride) + "]";
-        return {DecodeDds(std::vector<std::uint8_t>(raw, raw + size), label),
-            float(key.column % stride) / stride, float(key.row % stride) / stride, 1.0f / stride};
+        const auto label = filename.string() + " [" + std::to_string(sourceKey.level) + "/" +
+            std::to_string(sourceKey.row) + "/" + std::to_string(sourceKey.column) + "]";
+        auto image = DecodeDds(std::vector<std::uint8_t>(raw, raw + size), label);
+        if (cache) cache->Put(sourceKey, image);
+        return {std::move(image), u, v, scale};
     }
     throw std::runtime_error("Surface tile has no usable ancestor in " + filename.string());
 }
@@ -109,6 +174,7 @@ public:
         : thread_([this, filename = std::move(filename), imagery = std::move(imagery)] {
             try {
                 auto archive = ZTreeMgr::OpenArchiveFile(filename, ZTreeMgr::LAYER_SURF);
+                TileTextureCache cache;
                 std::unique_lock lock(mutex_);
                 while (true) {
                     wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
@@ -117,7 +183,7 @@ public:
                     jobs_.pop_front();
                     active_ = job.key;
                     lock.unlock();
-                    Prepared result = BuildTile(std::move(job), *archive, filename, imagery);
+                    Prepared result = BuildTile(std::move(job), *archive, filename, imagery, &cache);
                     lock.lock();
                     if (wanted_.count(result.key)) ready_.push_back(std::move(result));
                     active_.reset();
@@ -257,6 +323,8 @@ void RunwayTerrain::Close()
     pending_.clear();
     requested_ = {0, 0, 0};
     selectedAltitude_ = -1;
+    prioritizedForward_ = {0, 0, 0};
+    priorityImageryRemaining_ = 0;
     if (elevationCache_) ReleaseTileCache(elevationCache_);
     elevationCache_ = nullptr;
     body_ = nullptr;
@@ -283,6 +351,46 @@ void RunwayTerrain::CollectVisible(const TileKey& key, std::set<TileKey>& select
     for (const auto& child : children) CollectVisible(child, selected);
 }
 
+void RunwayTerrain::PrioritizePending(const BodyView& view, double longitude, double latitude,
+    double altitude, double focal, double horizonCosine)
+{
+    struct ParentMeta {
+        bool inView = false;
+        bool hasNewImagery = false;
+        bool isCameraParent = false;
+        double score = 0.0;
+    };
+    std::map<TileKey, ParentMeta> parents;
+    const bool hasImageryDir = !imagery_.empty();
+    for (const auto& key : pending_) {
+        const TileKey parent{key.level - 1, key.row / 2, key.column / 2};
+        if (parents.count(parent)) continue;
+        double alignment = 1.0;
+        ParentMeta meta;
+        meta.inView = TileInView(parent, view, radius_, maxElevation_, &alignment);
+        meta.hasNewImagery = HasArchiveChildren(*archive_, parent) || (hasImageryDir && key.level >= 16);
+        meta.isCameraParent = (parent == At(parent.level, longitude, latitude));
+        meta.score = ProjectedSize(parent, longitude, latitude, altitude, radius_, focal, horizonCosine, maxLevel_)
+            * (0.25 + 0.75 * std::max(0.0, alignment));
+        parents.emplace(parent, meta);
+    }
+    const auto rank = [&](const TileKey& key) {
+        const TileKey parent{key.level - 1, key.row / 2, key.column / 2};
+        const auto& meta = parents.at(parent);
+        return std::make_tuple(!meta.inView, !meta.hasNewImagery, key.level, !meta.isCameraParent, -meta.score,
+            parent.row, parent.column, key.row, key.column);
+    };
+    std::sort(pending_.begin(), pending_.end(), [&](const TileKey& a, const TileKey& b) {
+        return rank(a) < rank(b);
+    });
+    prioritizedForward_ = view.camera.axes[2];
+    priorityImageryRemaining_ = size_t(std::count_if(pending_.begin(), pending_.end(), [&](const TileKey& key) {
+        const TileKey parent{key.level - 1, key.row / 2, key.column / 2};
+        const auto& meta = parents.at(parent);
+        return meta.inView && meta.hasNewImagery;
+    }));
+}
+
 TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene& scene)
 {
     const auto& eye = view.camera.origin;
@@ -291,6 +399,9 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
     // LOD depends on clearance. Brighton Beach lies below the lunar datum.
     const double altitude = std::max(1.0, view.altitude - altitude_);
     const double focal = height * 0.5 * view.vertical;
+    const double horizon = std::acos(radius_ / (radius_ + altitude))
+                         + std::acos(radius_ / (radius_ + maxElevation_));
+    const double horizonCosine = std::cos(horizon);
     // Quantize motion only for selection. Rendering always uses the exact eye.
     const int tracking = std::clamp(int(std::ceil(std::log2(radius_ * pi * focal /
         (std::max(100.0, altitude) * 510.0)))) + rootLevel + 3, rootLevel, maxLevel_);
@@ -310,9 +421,6 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
         // Refine the largest apparent patches first. Limit the resident target,
         // particularly near a pole where all longitude wedges meet.
         constexpr size_t maxDesiredTiles = 1024;
-        const double horizon = std::acos(radius_ / (radius_ + altitude))
-                             + std::acos(radius_ / (radius_ + maxElevation_));
-        const double horizonCosine = std::cos(horizon);
         std::priority_queue<std::pair<double, TileKey>> candidates;
         const auto consider = [&](const TileKey& key) {
             wanted_.insert(key);
@@ -339,29 +447,28 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
             if (!tiles_.count(key) && !retained.count(key) && !(sampling_ && sampling_->key == key))
                 pending_.push_back(key);
         }
-        // Complete each sibling group on the way to the camera tile first.
-        // This brings the runway into focus before refining distant terrain.
-        std::stable_partition(pending_.begin(), pending_.end(), [&](const TileKey& key) {
-            const auto target = At(key.level - 1, longitude, latitude);
-            return key.row / 2 == target.row && key.column / 2 == target.column;
-        });
+        PrioritizePending(view, longitude, latitude, altitude, focal, horizonCosine);
         requested_ = center;
+    } else if (!pending_.empty() && Dot(view.camera.axes[2], prioritizedForward_) < 0.965) {
+        PrioritizePending(view, longitude, latitude, altitude, focal, horizonCosine);
     }
 
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::milliseconds(2);
-    while (result.staged < 12 && Clock::now() < deadline) {
+    const auto publishDeadline = Clock::now() + std::chrono::milliseconds(2);
+    while (result.staged < 12 && (result.staged == 0 || Clock::now() < publishDeadline)) {
         auto prepared = loader_->Take();
         if (!prepared) break;
         publish(std::move(*prepared));
     }
     // The engine elevation service shares archive cursors and plugin filters
     // with the simulation. Sample one raster row at a time within the budget.
-    while (Clock::now() < deadline && (sampling_ || !pending_.empty())) {
+    const auto sampleDeadline = Clock::now() + std::chrono::milliseconds(priorityImageryRemaining_ > 0 ? 4 : 2);
+    while (Clock::now() < sampleDeadline && (sampling_ || !pending_.empty())) {
         if (!sampling_) {
             if (!loader_->HasRoom()) break;
             sampling_ = StartTile(pending_.front());
             pending_.pop_front();
+            if (priorityImageryRemaining_ > 0) --priorityImageryRemaining_;
         }
         SampleRow(*sampling_);
         const auto stride = size_t(sampling_->tile.divisions + 1);
@@ -422,7 +529,7 @@ void RunwayTerrain::SampleRow(Job& job)
 }
 
 RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
-    const std::filesystem::path& filename, const std::filesystem::path& imagery)
+    const std::filesystem::path& filename, const std::filesystem::path& imagery, TileTextureCache* cache)
 {
     const auto& key = job.key;
     auto& tile = job.tile;
@@ -436,7 +543,7 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
             tile.regionalImagery = true;
         }
     }
-    if (!tile.regionalImagery) texture = LoadTile(archive, filename, key);
+    if (!tile.regionalImagery) texture = LoadTile(archive, filename, key, cache);
     mesh.texture = std::move(texture.image);
     mesh.origin = tile.origin;
     const auto steps = tile.divisions;
