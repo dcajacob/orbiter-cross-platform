@@ -243,6 +243,7 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     const auto ringFragment = shader(Ring_frag, SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     ringPipeline_ = CreatePipeline(vertex.get(), ringFragment.get(), DrawPass::Translucent, true);
     spherePipeline_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Opaque, true);
+    sphereCloudPipeline_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Translucent, true);
     opaque_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::Opaque);
     mfd_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::CockpitMfd);
     hud_ = CreatePipeline(vertex.get(), fragment.get(), DrawPass::CockpitHud);
@@ -501,6 +502,14 @@ void Scene::SetLegacyBody(OBJHANDLE handle, const SceneMesh& mesh)
     UploadMesh(mesh, gpu, false);
 }
 
+void Scene::SetLegacyCloud(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!device_ || mesh.indices.empty()) return;
+    auto& gpu = legacyClouds_[handle];
+    Release(gpu);
+    UploadMesh(mesh, gpu, false);
+}
+
 void Scene::SetPlanetaryRing(OBJHANDLE handle, const SceneMesh& mesh)
 {
     if (!device_ || mesh.indices.empty()) return;
@@ -515,6 +524,10 @@ void Scene::RemoveLegacyBody(OBJHANDLE handle) noexcept
     if (auto it = legacyBodies_.find(handle); it != legacyBodies_.end()) {
         Release(it->second);
         legacyBodies_.erase(it);
+    }
+    if (auto it = legacyClouds_.find(handle); it != legacyClouds_.end()) {
+        Release(it->second);
+        legacyClouds_.erase(it);
     }
     if (auto it = planetaryRings_.find(handle); it != planetaryRings_.end()) {
         Release(it->second);
@@ -1150,11 +1163,24 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         const auto noLights = localLights_.ForReceiver(ground.projection);
         SDL_BindGPUGraphicsPipeline(pass, spherePipeline_);
         SDL_PushGPUFragmentUniformData(commands, 1, &noLights, sizeof(noLights));
+        bool anyCloud = false;
         for (const auto& body : celestial.legacyBodies) {
+            if (body.isCloud) { anyCloud = true; continue; }
             const auto it = legacyBodies_.find(body.handle);
             if (it == legacyBodies_.end()) continue;
             SDL_PushGPUVertexUniformData(commands, 0, &body.uniform, sizeof(body.uniform));
             DrawMesh(pass, commands, it->second, DrawPass::Opaque);
+        }
+        if (anyCloud) {
+            SDL_BindGPUGraphicsPipeline(pass, sphereCloudPipeline_);
+            SDL_PushGPUFragmentUniformData(commands, 1, &noLights, sizeof(noLights));
+            for (const auto& body : celestial.legacyBodies) {
+                if (!body.isCloud) continue;
+                const auto it = legacyClouds_.find(body.handle);
+                if (it == legacyClouds_.end()) continue;
+                SDL_PushGPUVertexUniformData(commands, 0, &body.uniform, sizeof(body.uniform));
+                DrawMesh(pass, commands, it->second, DrawPass::Translucent);
+            }
         }
     }
     const auto air = Atmosphere(view);
@@ -1382,6 +1408,7 @@ void Scene::ClearMesh() noexcept
     ClearGround();
     while (!ships_.empty()) RemoveShip(ships_.begin()->first);
     while (!legacyBodies_.empty()) RemoveLegacyBody(legacyBodies_.begin()->first);
+    while (!legacyClouds_.empty()) RemoveLegacyBody(legacyClouds_.begin()->first);
     while (!planetaryRings_.empty()) RemoveLegacyBody(planetaryRings_.begin()->first);
     if (starsBuffer_) {
         SDL_ReleaseGPUBuffer(device_, starsBuffer_);
@@ -1498,7 +1525,8 @@ void Scene::Close() noexcept
     if (starPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, starPipeline_);
     if (ringPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, ringPipeline_);
     if (spherePipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, spherePipeline_);
-    starPipeline_ = ringPipeline_ = spherePipeline_ = nullptr;
+    if (sphereCloudPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, sphereCloudPipeline_);
+    starPipeline_ = ringPipeline_ = spherePipeline_ = sphereCloudPipeline_ = nullptr;
     if (terrain_) SDL_ReleaseGPUGraphicsPipeline(device_, terrain_);
     if (opaque_) SDL_ReleaseGPUGraphicsPipeline(device_, opaque_);
     if (mfd_) SDL_ReleaseGPUGraphicsPipeline(device_, mfd_);

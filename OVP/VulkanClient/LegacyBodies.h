@@ -11,7 +11,7 @@ namespace orbiter::vulkan {
 
 TextureData ReadLegacyTex(const std::filesystem::path& path);
 SceneMesh BuildUnitSphereMesh(const TextureData* texture, const std::array<float, 3>& tint,
-    unsigned lonSegs = 64, unsigned latSegs = 32);
+    unsigned lonSegs = 64, unsigned latSegs = 32, bool translucent = false);
 SceneMesh BuildRingMesh(const TextureData* texture, double innerRadius, double outerRadius,
     bool radial1D, unsigned segments = 128);
 SceneUniform MakeDirectionUniform(const SceneFrame& camera, double horizontal, double vertical,

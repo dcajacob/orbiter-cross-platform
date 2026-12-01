@@ -29,9 +29,35 @@
 #include "VBase.h"
 #include "Particle.h"
 #include "Renderer.h"
+#include <cmath>
 #include <cstring>
 #include "Light.h"
 //#include "CSphereMgr.h"
+
+namespace {
+bool ClipViewportLine(double &x0, double &y0, double &x1, double &y1, double maxX, double maxY)
+{
+    double t0 = 0.0, t1 = 1.0;
+    const double dx = x1 - x0, dy = y1 - y0;
+    const auto clip = [&](double p, double q) {
+        if (std::abs(p) < 1e-12) return q >= 0.0;
+        const double r = q / p;
+        if (p < 0.0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+        } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+        }
+        return true;
+    };
+    if (!clip(-dx, x0) || !clip(dx, maxX - x0) || !clip(-dy, y0) || !clip(dy, maxY - y0)) return false;
+    const double nx0 = x0 + t0 * dx, ny0 = y0 + t0 * dy;
+    const double nx1 = x0 + t1 * dx, ny1 = y0 + t1 * dy;
+    x0 = nx0; y0 = ny0; x1 = nx1; y1 = ny1;
+    return true;
+}
+} // namespace
 
 static bool Vector3Matrix4Multiply (glm::fvec3 *res, const glm::fvec3 *v, const glm::fmat4 &mat)
 {
@@ -403,7 +429,7 @@ VECTOR3 Scene::SkyColour ()
 
 void Scene::Render (bool cockpitOverlay)
 {
-	int i, j;
+	int i;
 	int n;
 	VOBJREC *pv;
 
@@ -411,7 +437,6 @@ void Scene::Render (bool cockpitOverlay)
 	Renderer::SetViewPort(cam->GetWidth(),cam->GetHeight());
 
 	VECTOR3 bgcol = SkyColour();
-	double skybrt = (bgcol.x+bgcol.y+bgcol.z)/3.0;
 	bg_rgba = bgcol;
 	int bglvl = 0;
 	//if (bg_rgba) { // suppress stars darker than the background
@@ -474,96 +499,10 @@ void Scene::Render (bool cockpitOverlay)
 				AddLocalLight (lightlist[i].plight, lightlist[i].vobj, i);
 	}
 
-	//dev->SetMaterial (&def_mat);
-	glBindTexture(GL_TEXTURE_2D, 0);
-
-	// planetarium mode flags
-	int plnmode = *(int*)g_client->GetConfigParam (CFGPRM_PLANETARIUMFLAG);
-    int markermode=*(int*)g_client->GetConfigParam(CFGPRM_SURFMARKERFLAG);
-
-	// render celestial sphere (without z-buffer)
-	//dev->SetTransform (D3DTRANSFORMSTATE_WORLD, &ident);
-	//dev->SetTexture (0,0);
+	// render stars on celestial sphere (without z-buffer)
 	Renderer::PushBool(Renderer::DEPTH_TEST, false);
 	Renderer::PushDepthMask(false);
 	Renderer::EnableLighting(false);
-
-	// use explicit colours
-	//dev->SetTextureStageState (0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
-	//dev->SetTextureStageState (0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-
-	// planetarium mode (celestial sphere elements)
-	if (plnmode & PLN_ENABLE) {
-		/*
-		oapi::UInt32 dstblend;
-		dev->GetRenderState (D3DRENDERSTATE_DESTBLEND, &dstblend);
-		dev->SetRenderState (D3DRENDERSTATE_DESTBLEND, D3DBLEND_ONE);
-		dev->SetRenderState (D3DRENDERSTATE_ALPHABLENDENABLE, TRUE);
-		*/
-		double linebrt = 1.0-skybrt;
-
-		// render ecliptic grid
-		if (plnmode & PLN_EGRID) {
-			csphere->RenderEcliptic(cam);
-		}
-
-		// render celestial grid
-		if (plnmode & (PLN_CGRID|PLN_EQU)) {
-			/*
-			static double obliquity = 0.4092797095927;
-			static double coso = cos(obliquity), sino = sin(obliquity);
-			static D3DMATRIX rot = {1.0f,0.0f,0.0f,0.0f,  0.0f,(float)coso,(float)sino,0.0f,  0.0f,-(float)sino,(float)coso,0.0f,  0.0f,0.0f,0.0f,1.0f};
-			dev->SetTransform (D3DTRANSFORMSTATE_WORLD, &rot);
-			if (plnmode & PLN_CGRID) {
-				auto tmp = _V(0.35,0,0.35)*linebrt;
-				csphere->RenderGrid (dev, tmp, !(plnmode & PLN_EQU));
-			}
-			if (plnmode & PLN_EQU) {
-				auto tmp = _V(0.7,0,0.7)*linebrt;
-				csphere->RenderGreatCircle (dev, tmp);
-			}
-			dev->SetTransform (D3DTRANSFORMSTATE_WORLD, &ident);
-			*/
-		}
-
-		// render constellation lines
-		if (plnmode & PLN_CONST) {
-			auto tmp = _V(0.4,0.3,0.2)*linebrt;
-			csphere->RenderConstellations(tmp, cam);
-		}
-/*
-		dev->SetRenderState (D3DRENDERSTATE_DESTBLEND, dstblend);
-		dev->SetRenderState (D3DRENDERSTATE_ALPHABLENDENABLE, FALSE);
-*/
-		if (plnmode & PLN_CCMARK) {
-			const RendererHost::LABELLIST *list;
-			int n, nlist;
-			oapi::Sketchpad *skp= NULL;
-			const auto &catalogue=g_client->GetCelestialMarkers();
-            list=catalogue.data();nlist=int(catalogue.size());
-			for (n = 0; n < nlist; n++) {
-				if (list[n].active) {
-					if(!skp) skp = g_client->GetSketchpad(0);
-					skp->SetFont(hLabelFont[0]);
-					skp->SetTextAlign(oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);
-					skp->SetBackgroundMode (oapi::Sketchpad::BK_TRANSPARENT);
-					int size = (int)(viewH/80.0*list[n].size+0.5);
-					int col = list[n].colour;
-					skp->SetPen (hLabelPen[col]);
-					skp->SetTextColor (labelCol[col]);
-					const RendererHost::LABELSPEC *ls = list[n].marker.data();
-					for (i = 0; i < list[n].marker.size(); i++) {
-						RenderDirectionMarker (skp, ls[i].pos, ls[i].label[0].c_str(), ls[i].label[1].c_str(), list[n].shape, size);
-					}
-				}
-			}
-			if (skp) g_client->clbkReleaseSketchpad (skp);
-		}
-	}
-
-	// revert to standard colour selection
-	//dev->SetTextureStageState (0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	//dev->SetTextureStageState (0, D3DTSS_COLOROP, D3DTOP_MODULATE);
 
 	csphere->RenderStars (cam, bgcol);
 	//cspheremgr->Render (dev, 8, bglvl);
@@ -588,60 +527,10 @@ void Scene::Render (bool cockpitOverlay)
 	}
 	int distcomp (const void *arg1, const void *arg2);
 	qsort ((void*)plist, np, sizeof(PList), distcomp);
+	int plnmode = *(int*)g_client->GetConfigParam (CFGPRM_PLANETARIUMFLAG);
+	int markermode = *(int*)g_client->GetConfigParam (CFGPRM_SURFMARKERFLAG);
 	for (i = 0; i < np; i++) {
-		OBJHANDLE hObj = plist[i].vo->Object();
 		plist[i].vo->Render ();
-
-		if (markermode & MKR_ENABLE) {
-			if (markermode & MKR_CMARK) {
-				VECTOR3 pp;
-				char name[256];
-				oapiGetObjectName (hObj, name, 256);
-				oapiGetGlobalPos (hObj, &pp);
-				RenderObjectMarker (0, pp, name, 0, 0, viewH/80);
-			}
-
-			if ((markermode & MKR_SURFMARK) && (oapiGetObjectType (hObj) == OBJTP_PLANET)) {
-				int label_format = *(int*)oapiGetObjectParam(hObj, OBJPRM_PLANET_LABELENGINE);
-				if (label_format < 2 && (markermode & MKR_LMARK)) { // user-defined planetary surface labels
-					double rad = oapiGetSize (hObj);
-					double apprad = rad/(plist[i].dist * cam->GetTanAp());
-					const RendererHost::LABELLIST *list;
-					int n, nlist;
-					oapi::Sketchpad *skp= NULL;
-					MATRIX3 prot;
-					VECTOR3 ppos, cpos;
-					nlist = g_client->GetSurfaceMarkers (hObj, &list);
-					for (n = 0; n < nlist; n++) {
-						if (list[n].active && apprad*list[n].distfac > LABEL_DISTLIMIT) {
-							if (!skp) {
-								skp = g_client->GetSketchpad(0);
-								skp->SetFont(hLabelFont[0]);
-								skp->SetTextAlign(oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);
-								skp->SetBackgroundMode (oapi::Sketchpad::BK_TRANSPARENT);
-								oapiGetRotationMatrix (hObj, &prot);
-								oapiGetGlobalPos (hObj, &ppos);
-								const VECTOR3 *cp = cam->GetGPos();
-								cpos = tmul (prot, *cp-ppos); // camera in local planet coords
-							}
-							int size = (int)(viewH/80.0*list[n].size+0.5);
-							int col = list[n].colour;
-							skp->SetPen (hLabelPen[col]);
-							skp->SetTextColor (labelCol[col]);
-							const RendererHost::LABELSPEC *ls = list[n].marker.data();
-							VECTOR3 sp;
-							for (j = 0; j < list[n].marker.size(); j++) {
-								if (dotp (ls[j].pos, cpos-ls[j].pos) >= 0.0) { // surface point visible?
-									sp = mul (prot, ls[j].pos) + ppos;
-									RenderObjectMarker (skp, sp, ls[j].label[0].c_str(), ls[j].label[1].c_str(), list[n].shape, size);
-								}
-							}
-						}
-					}
-					if (skp) g_client->clbkReleaseSketchpad (skp);
-				}
-			}
-		}
 	}
 
 	// render new-style surface markers
@@ -760,10 +649,166 @@ void Scene::Render (bool cockpitOverlay)
 		for (i = 1; i < nlight; i++)
 			Renderer::LightEnable (i, false);
 
+	RenderPlanetarium();
+
 	// render 2D panel and HUD
 	if(cockpitOverlay) g_client->Render2DOverlay();
 
 	//dev->EndScene();
+}
+
+void Scene::RenderPlanetarium ()
+{
+	if (!csphere || viewW <= 0 || viewH <= 0) return;
+	const int plnmode = *(int*)g_client->GetConfigParam (CFGPRM_PLANETARIUMFLAG);
+	const int markermode = *(int*)g_client->GetConfigParam (CFGPRM_SURFMARKERFLAG);
+	if (!(plnmode & PLN_ENABLE) && !(markermode & MKR_ENABLE)) return;
+
+	MATRIX3 camRot;
+	VECTOR3 camPos;
+	oapiCameraRotationMatrix (&camRot);
+	oapiCameraGlobalPos (&camPos);
+	const double tanAp = std::tan (oapiCameraAperture());
+	if (!(tanAp > 0.0)) return;
+	const double f = 0.5 * viewH / tanAp;
+	const double cx = 0.5 * viewW, cy = 0.5 * viewH;
+	constexpr double kPi = 3.14159265358979323846;
+	constexpr double kDeg2Rad = kPi / 180.0;
+
+	oapi::Sketchpad *skp = nullptr;
+	const auto ensureSkp = [&]() {
+		if (!skp) {
+			skp = g_client->GetSketchpad(0);
+			skp->SetBackgroundMode (oapi::Sketchpad::BK_TRANSPARENT);
+			skp->SetTextAlign (oapi::Sketchpad::CENTER, oapi::Sketchpad::BOTTOM);
+		}
+	};
+	const auto drawDirSegment = [&](const VECTOR3 &a, const VECTOR3 &b) {
+		VECTOR3 ca = tmul (camRot, a);
+		VECTOR3 cb = tmul (camRot, b);
+		constexpr double zMin = 0.01;
+		if (ca.z <= zMin && cb.z <= zMin) return;
+		if (ca.z <= zMin) ca += (cb - ca) * ((zMin - ca.z) / (cb.z - ca.z));
+		else if (cb.z <= zMin) cb += (ca - cb) * ((zMin - cb.z) / (ca.z - cb.z));
+		double ax = cx + ca.x * f / ca.z, ay = cy - ca.y * f / ca.z;
+		double bx = cx + cb.x * f / cb.z, by = cy - cb.y * f / cb.z;
+		if (!ClipViewportLine (ax, ay, bx, by, double(viewW - 1), double(viewH - 1))) return;
+		skp->Line (int(std::lround(ax)), int(std::lround(ay)), int(std::lround(bx)), int(std::lround(by)));
+	};
+	const auto drawSegmentPairs = [&](const std::vector<VECTOR3> &pts, oapi::Pen *pen) {
+		if (pts.size() < 2) return;
+		ensureSkp();
+		skp->SetPen (pen);
+		for (std::size_t i = 0; i + 1 < pts.size(); i += 2) drawDirSegment (pts[i], pts[i + 1]);
+		skp->SetPen (nullptr);
+	};
+	const auto drawGrid = [&](const MATRIX3 *rot, bool gridLines, bool equator, oapi::Pen *gridPen, oapi::Pen *eqPen) {
+		const auto toEcl = [rot](double latRad, double lngRad) {
+			const double cl = std::cos (latRad);
+			const VECTOR3 v = _V(cl * std::cos (lngRad), std::sin (latRad), cl * std::sin (lngRad));
+			return rot ? tmul (*rot, v) : v;
+		};
+		ensureSkp();
+		if (gridLines) {
+			skp->SetPen (gridPen);
+			constexpr int kSeg = 48;
+			for (int latDeg = -75; latDeg <= 75; latDeg += 15) {
+				if (equator && latDeg == 0) continue;
+				const double lat = latDeg * kDeg2Rad;
+				VECTOR3 prev = toEcl (lat, 0.0);
+				for (int s = 1; s <= kSeg; ++s) {
+					const VECTOR3 cur = toEcl (lat, (2.0 * kPi * s) / kSeg);
+					drawDirSegment (prev, cur);
+					prev = cur;
+				}
+			}
+			for (int m = 0; m < 24; ++m) {
+				const double lng = (m * 15.0) * kDeg2Rad;
+				VECTOR3 prev = toEcl (-0.5 * kPi, lng);
+				for (int s = 1; s <= kSeg; ++s) {
+					const VECTOR3 cur = toEcl ((-0.5 + double(s) / kSeg) * kPi, lng);
+					drawDirSegment (prev, cur);
+					prev = cur;
+				}
+			}
+			skp->SetPen (nullptr);
+		}
+		if (equator) {
+			skp->SetPen (eqPen);
+			constexpr int kEqSeg = 64;
+			VECTOR3 prev = toEcl (0.0, 0.0);
+			for (int s = 1; s <= kEqSeg; ++s) {
+				const VECTOR3 cur = toEcl (0.0, (2.0 * kPi * s) / kEqSeg);
+				drawDirSegment (prev, cur);
+				prev = cur;
+			}
+			skp->SetPen (nullptr);
+		}
+	};
+
+	if (plnmode & PLN_ENABLE) {
+		if (plnmode & PLN_EGRID) drawGrid (nullptr, true, true, hPlnPen[0], hPlnPen[1]);
+		if (plnmode & (PLN_CGRID | PLN_EQU)) {
+			const MATRIX3 celRot = csphere->CelestialRotation();
+			drawGrid (&celRot, (plnmode & PLN_CGRID) != 0, (plnmode & PLN_EQU) != 0, hPlnPen[2], hPlnPen[3]);
+		}
+		if (plnmode & PLN_CONST) drawSegmentPairs (csphere->ConstellationLines(), hPlnPen[4]);
+		if (plnmode & PLN_CNSTBND) drawSegmentPairs (csphere->ConstellationBoundaries(), hPlnPen[5]);
+		if (plnmode & PLN_CNSTLABEL) csphere->RenderConstellationLabels (&skp, (plnmode & PLN_CNSTLONG) != 0);
+		if (plnmode & PLN_CCMARK) csphere->RenderCelestialMarkers (&skp);
+	}
+
+	if (markermode & MKR_ENABLE) {
+		const int baseScale = std::max (4, viewH / 80);
+		const oapi::UInt32 nObj = oapiGetObjectCount();
+		for (oapi::UInt32 i = 0; i < nObj; ++i) {
+			OBJHANDLE hObj = oapiGetObjectByIndex (i);
+			const int objtp = oapiGetObjectType (hObj);
+			if ((markermode & MKR_CMARK) && (objtp == OBJTP_PLANET || objtp == OBJTP_STAR)) {
+				VECTOR3 pp;
+				oapiGetGlobalPos (hObj, &pp);
+				const VECTOR3 rel = pp - camPos;
+				const double dist = length (rel);
+				if (dist > 1.0) {
+					char name[256] = {};
+					oapiGetObjectName (hObj, name, sizeof (name));
+					csphere->EnsureMarkerDrawingContext (&skp, csphere->MarkerFont(),
+						csphere->MarkerColor (0), csphere->MarkerPen (0));
+					csphere->RenderMarker (skp, rel / dist, name, "", 0, baseScale);
+				}
+			}
+			if ((markermode & MKR_SURFMARK) && objtp == OBJTP_PLANET) {
+				const RendererHost::LABELLIST *list = nullptr;
+				const int nlist = g_client->GetSurfaceMarkers (hObj, &list);
+				if (nlist > 0 && list) {
+					VECTOR3 ppos;
+					MATRIX3 prot;
+					oapiGetGlobalPos (hObj, &ppos);
+					oapiGetRotationMatrix (hObj, &prot);
+					const VECTOR3 relCam = camPos - ppos;
+					const double dist = length (relCam);
+					const double apprad = (dist > 1.0) ? oapiGetSize (hObj) / (dist * tanAp) : 0.0;
+					const VECTOR3 cpos = tmul (prot, relCam);
+					for (int n = 0; n < nlist; ++n) {
+						if (!list[n].active || apprad * list[n].distfac <= 0.35) continue;
+						const oapi::UInt32 cidx = oapi::UInt32 (list[n].colour) < 7u ? oapi::UInt32 (list[n].colour) : 6u;
+						const int sz = std::max (3, int(std::lround (viewH / 80.0 * list[n].size)));
+						csphere->EnsureMarkerDrawingContext (&skp, csphere->MarkerFont(),
+							csphere->MarkerColor (cidx), csphere->MarkerPen (cidx));
+						for (const auto &ls : list[n].marker) {
+							if (dotp (ls.pos, cpos - ls.pos) < 0.0) continue;
+							const VECTOR3 sp = mul (prot, ls.pos) + ppos;
+							const VECTOR3 rel = sp - camPos;
+							const double d = length (rel);
+							if (d > 1e-3)
+								csphere->RenderMarker (skp, rel / d, ls.label[0], ls.label[1], list[n].shape, sz);
+						}
+					}
+				}
+			}
+		}
+	}
+	if (skp) g_client->clbkReleaseSketchpad (skp);
 }
 
 // ==============================================================
@@ -924,8 +969,11 @@ void Scene::DelParticleStream (int idx)
 
 void Scene::InitResources ()
 {
-	for (int i = 0; i < 6; i++)
+	static const oapi::UInt32 plnCol[6] = {0x660000u, 0xCC0000u, 0x590059u, 0xB200B2u, 0x334D66u, 0x444422u};
+	for (int i = 0; i < 6; i++) {
 		hLabelPen[i] = oapiCreatePen (1, 0, labelCol[i]);
+		hPlnPen[i] = oapiCreatePen (1, 1, plnCol[i]);
+	}
 	labelSize[0] = std::max (viewH/60, 14);
 //	hLabelFont[0] = oapiCreateFont (labelSize[0], 0, 0, 0, 400, TRUE, 0, 0, 0, 3, 2, 1, 49, "Arial");
 	hLabelFont[0] = oapiCreateFont (labelSize[0], true, "Arial");
@@ -939,8 +987,10 @@ void Scene::InitResources ()
 void Scene::ExitResources ()
 {
 	int i;
-	for (i = 0; i < 6; i++)
+	for (i = 0; i < 6; i++) {
 		oapiReleasePen (hLabelPen[i]);
+		if (hPlnPen[i]) oapiReleasePen (hPlnPen[i]);
+	}
 	for (i = 0; i < 1; i++)
 		oapiReleaseFont (hLabelFont[i]);
 

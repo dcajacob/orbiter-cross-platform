@@ -653,6 +653,12 @@ void TileManager::RenderSimple (int level, TILEDESC *tile)
 	auto *view = c->GetViewMatrix();
 
 	tileShader->SetMat4("u_View", *view);
+	const uint32_t amb = g_client->mRenderContext.ambient;
+	tileShader->SetVec3("u_GlobalAmbient", glm::vec3(
+		(amb & 0xff) / 255.0f, ((amb >> 8) & 0xff) / 255.0f, ((amb >> 16) & 0xff) / 255.0f));
+	tileShader->SetInt("u_HasWaterMask", 0);
+	tileShader->SetInt("u_HasNightLights", 0);
+	Renderer::PushLights();
 
 
 	for (idx = 0; idx < npatch; idx++) {

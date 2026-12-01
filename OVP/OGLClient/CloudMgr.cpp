@@ -134,6 +134,11 @@ void CloudManager::RenderTile (int lvl, int hemisp, int ilat, int nlat, int ilng
 	auto *vpm = c->GetViewProjectionMatrix();
 	tileShader->SetMat4("u_ViewProjection",*vpm);
 	tileShader->SetMat4("u_Model",RenderParam.wtrans);
+	const uint32_t amb = g_client->mRenderContext.ambient;
+	tileShader->SetVec3("u_GlobalAmbient", glm::vec3(
+		(amb & 0xff) / 255.0f, ((amb >> 8) & 0xff) / 255.0f, ((amb >> 16) & 0xff) / 255.0f));
+	tileShader->SetInt("u_HasWaterMask", 0);
+	tileShader->SetInt("u_HasNightLights", 0);
 	Renderer::PushLights();
 	/*
 	const VECTOR3 &sd = g_client->GetScene()->GetSunDir();

@@ -63,6 +63,7 @@ struct SceneUniform {
 struct LegacyBodyDraw {
     OBJHANDLE handle = nullptr;
     SceneUniform uniform{};
+    bool isCloud = false;
 };
 
 struct RingDraw {
@@ -165,6 +166,7 @@ public:
     void SetPlanet(const std::filesystem::path&, OBJHANDLE);
     void SetStars(const std::vector<Vertex>&);
     void SetLegacyBody(OBJHANDLE, const SceneMesh&);
+    void SetLegacyCloud(OBJHANDLE, const SceneMesh&);
     void SetPlanetaryRing(OBJHANDLE, const SceneMesh&);
     void RemoveLegacyBody(OBJHANDLE) noexcept;
     void SetShip(OBJHANDLE, const SceneMesh&);
@@ -328,11 +330,13 @@ private:
     SDL_GPUGraphicsPipeline* starPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* ringPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* spherePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* sphereCloudPipeline_ = nullptr;
     SDL_GPUBuffer* starsBuffer_ = nullptr;
     SDL_GPUBuffer* dotsBuffer_ = nullptr;
     SDL_GPUBuffer* sunBuffer_ = nullptr;
     unsigned starCount_ = 0;
     std::map<OBJHANDLE, GpuMesh> legacyBodies_;
+    std::map<OBJHANDLE, GpuMesh> legacyClouds_;
     std::map<OBJHANDLE, GpuMesh> planetaryRings_;
     SDL_GPUGraphicsPipeline* terrain_ = nullptr;
     SDL_GPUGraphicsPipeline* opaque_ = nullptr;

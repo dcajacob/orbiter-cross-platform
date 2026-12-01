@@ -43,6 +43,7 @@ OGLCelestialSphere::OGLCelestialSphere () : oapi::CelestialSphere(g_client)
 
 	LoadGpuStars ();
 	LoadGpuConstellationLines ();
+	m_cboundPts = oapi::CelestialSphere::LoadConstellationBoundaries();
 	CreateEcliptic ();
 }
 
@@ -75,10 +76,12 @@ void OGLCelestialSphere::LoadGpuStars ()
 
 void OGLCelestialSphere::LoadGpuConstellationLines ()
 {
-    const auto lines=oapi::CelestialSphere::LoadConstellationLines();
-    ncline=lines.size()/2;
-    VERTEX_XYZ *cnstvtx=new VERTEX_XYZ[lines.size()];
-    for(size_t i=0;i<lines.size();++i)cnstvtx[i]={float(lines[i].x*sphere_r),float(lines[i].y*sphere_r),float(lines[i].z*sphere_r)};
+    m_clinePts = oapi::CelestialSphere::LoadConstellationLines();
+    ncline = m_clinePts.size() / 2;
+    if (!ncline) return;
+    VERTEX_XYZ *cnstvtx = new VERTEX_XYZ[m_clinePts.size()];
+    for (size_t i = 0; i < m_clinePts.size(); ++i)
+        cnstvtx[i] = {float(m_clinePts[i].x * sphere_r), float(m_clinePts[i].y * sphere_r), float(m_clinePts[i].z * sphere_r)};
 	m_constellationsVAO = std::make_unique<VertexArray>();
 	m_constellationsVAO->Bind();
 	m_constellationsVBO = std::make_unique<VertexBuffer>(cnstvtx, 2 * ncline * sizeof(VERTEX_XYZ));

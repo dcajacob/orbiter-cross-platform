@@ -164,7 +164,7 @@ struct Scene::Device {
     Program orbitSky, daySky, plumes, stars, rings, panel, cockpit, vessel, vesselCloud, base, planet, clouds, shadow, earthTerrain;
     Com<IDirect3DVertexBuffer9> starVertices;
     unsigned starCount = 0;
-    std::map<OBJHANDLE, Mesh> legacyBodies, planetaryRings;
+    std::map<OBJHANDLE, Mesh> legacyBodies, legacyClouds, planetaryRings;
     Color skyTint{117.f / 255.f, 172.f / 255.f, 220.f / 255.f, 1.f};
     double skyScaleAlt = 11500.0;
     std::optional<TerrainProfile> terrainProfile;
@@ -394,8 +394,9 @@ struct Scene::Device {
     {
         planetBody = &earth;
         const auto& context = production::GetNativeRenderContext();
-        terrainProfile = earth.AtmParams() ? TerrainProfile::Load(context.configurationFiles, context.programFiles, earth.Name())
-                                           : std::nullopt;
+        terrainProfile = std::strcmp(earth.Name(), "Earth") == 0 && earth.AtmParams()
+            ? TerrainProfile::Load(context.configurationFiles, context.programFiles, earth.Name())
+            : std::nullopt;
         const double minElevation = *static_cast<const double*>(earth.GetParam(OBJPRM_PLANET_MINELEVATION));
         const double maxElevation = *static_cast<const double*>(earth.GetParam(OBJPRM_PLANET_MAXELEVATION));
         groundShadowOpacity = 1.f - float(*static_cast<const double*>(earth.GetParam(OBJPRM_PLANET_SHADOWCOLOUR)));
@@ -1306,12 +1307,30 @@ struct Scene::Device {
             Constants(10, {celestial.globalAmbient, celestial.globalAmbient, celestial.globalAmbient, 1.f});
             gpu->SetPixelShaderConstantF(52, black.data(), 1);
             gpu->SetPixelShaderConstantF(54, black.data(), 1);
+            bool anyCloud = false;
             for (const auto& body : celestial.legacyBodies) {
+                if (body.isCloud) { anyCloud = true; continue; }
                 const auto it = legacyBodies.find(body.handle);
                 if (it == legacyBodies.end()) continue;
                 Camera(body.uniform);
                 BindLights(body.uniform, false);
                 Draw(it->second, DrawPass::Opaque);
+            }
+            if (anyCloud) {
+                gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+                gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+                gpu->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+                gpu->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+                for (const auto& body : celestial.legacyBodies) {
+                    if (!body.isCloud) continue;
+                    const auto it = legacyClouds.find(body.handle);
+                    if (it == legacyClouds.end()) continue;
+                    Camera(body.uniform);
+                    BindLights(body.uniform, false);
+                    Draw(it->second, DrawPass::Translucent);
+                }
+                gpu->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+                gpu->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
             }
         }
         Camera(ground);
@@ -1519,6 +1538,12 @@ void Scene::SetLegacyBody(OBJHANDLE handle, const SceneMesh& mesh)
     d3d_->legacyBodies[handle] = d3d_->Geometry(mesh);
 }
 
+void Scene::SetLegacyCloud(OBJHANDLE handle, const SceneMesh& mesh)
+{
+    if (!d3d_ || mesh.indices.empty()) return;
+    d3d_->legacyClouds[handle] = d3d_->Geometry(mesh);
+}
+
 void Scene::SetPlanetaryRing(OBJHANDLE handle, const SceneMesh& mesh)
 {
     if (!d3d_ || mesh.indices.empty()) return;
@@ -1529,6 +1554,7 @@ void Scene::RemoveLegacyBody(OBJHANDLE handle) noexcept
 {
     if (!d3d_) return;
     d3d_->legacyBodies.erase(handle);
+    d3d_->legacyClouds.erase(handle);
     d3d_->planetaryRings.erase(handle);
 }
 
@@ -1706,6 +1732,7 @@ void Scene::ClearMesh() noexcept
     ClearGround();
     d3d_->ships.clear();
     d3d_->legacyBodies.clear();
+    d3d_->legacyClouds.clear();
     d3d_->planetaryRings.clear();
     d3d_->starVertices.reset();
     d3d_->starCount = 0;

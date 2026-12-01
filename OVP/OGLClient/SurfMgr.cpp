@@ -134,6 +134,12 @@ if (range.tumin != 0 || range.tumax != 1) {
 	}
 
     glBindTexture(GL_TEXTURE_2D,  tex->m_TexId);
+	const uint32_t amb = g_client->mRenderContext.ambient;
+	tileShader->SetVec3("u_GlobalAmbient", glm::vec3(
+		(amb & 0xff) / 255.0f, ((amb >> 8) & 0xff) / 255.0f, ((amb >> 16) & 0xff) / 255.0f));
+	tileShader->SetInt("u_HasWaterMask", 0);
+	tileShader->SetInt("u_HasNightLights", 0);
+	Renderer::PushLights();
 	Renderer::CheckError("SurfaceManager::RenderTile glBindTexture");
 	mesh.va->Bind();
 	glDrawElements(GL_TRIANGLES, mesh.ib->GetCount(), GL_UNSIGNED_SHORT, 0);

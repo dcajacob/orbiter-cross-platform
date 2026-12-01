@@ -570,6 +570,9 @@ void SurfTile::Render ()
 	}
 
     glBindTexture(GL_TEXTURE_2D,  tex->m_TexId);
+	const uint32_t amb = g_client->mRenderContext.ambient;
+	tileShader->SetVec3("u_GlobalAmbient", glm::vec3(
+		(amb & 0xff) / 255.0f, ((amb >> 8) & 0xff) / 255.0f, ((amb >> 16) & 0xff) / 255.0f));
 	const bool useMask = (mgr->Cprm().bSpecular || mgr->Cprm().bLights) && ltex != nullptr;
 	tileShader->SetInt("u_HasWaterMask", mgr->Cprm().bSpecular && ltex != nullptr);
 	tileShader->SetInt("u_HasNightLights", mgr->Cprm().bLights && ltex != nullptr);

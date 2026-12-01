@@ -558,6 +558,14 @@ void OrbiterScene::OpenWorld(const SurfaceArchive& archive, TextureLookup textur
             if (!texPath.empty()) {
                 entry.kind = BodyKind::LegacyTex;
                 entry.archive = texPath;
+                if (const auto* hasClouds = static_cast<const bool*>(oapiGetObjectParam(body, OBJPRM_PLANET_HASCLOUDS));
+                    hasClouds && *hasClouds) {
+                    const auto cloudPath = resolveTex(entry.name + "_cloud.tex");
+                    if (!cloudPath.empty()) {
+                        entry.legacyCloudFile = cloudPath;
+                        entry.legacyCloudAlt = *static_cast<const double*>(oapiGetObjectParam(body, OBJPRM_PLANET_CLOUDALT));
+                    }
+                }
             } else {
                 entry.kind = BodyKind::FallbackSphere;
             }
@@ -603,6 +611,12 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
         body.resolved = 2.0 * focal * body.radius >= range * (body.resolved ? 0.75 : 1.0);
     }
     const bool switched = activeBody_ != local->handle;
+    const bool allowClouds =
+#ifndef _WIN32
+        *static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_CLOUDS));
+#else
+        true;
+#endif
     for (auto& body : bodies_) {
         if (!body.resolved && &body != local) {
             if (body.tiles) {
@@ -631,12 +645,6 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                 body.cloudsChecked = true;
 #ifndef ORBITER_DXVK_NATIVE
                 const auto file = body.archive.parent_path() / "Cloud.tree";
-                const bool allowClouds =
-#ifndef _WIN32
-                    *static_cast<const bool*>(orbiter::production::RenderConfig(CFGPRM_CLOUDS));
-#else
-                    true;
-#endif
                 if (allowClouds && *static_cast<const bool*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_HASCLOUDS)) &&
                     std::filesystem::is_regular_file(file)) {
                     const auto maxLevel = *static_cast<const int*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDMAXLEVEL));
@@ -665,8 +673,23 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
                     try { body.sphereTex = ReadLegacyTex(body.archive); }
                     catch (const std::exception& err) { SceneLog(std::string(clientName) + " legacy texture: " + err.what()); }
                 }
-                const auto mesh = BuildUnitSphereMesh(body.sphereTex.width ? &body.sphereTex : nullptr, body.albedo);
+                const std::array<float, 3> tint = body.sphereTex.width
+                    ? std::array<float, 3>{1.0f, 1.0f, 1.0f}
+                    : body.albedo;
+                const auto mesh = BuildUnitSphereMesh(body.sphereTex.width ? &body.sphereTex : nullptr, tint);
                 scene_.SetLegacyBody(body.handle, mesh);
+            }
+            if (allowClouds && !body.legacyCloudFile.empty() && !body.legacyCloudUploaded) {
+                body.legacyCloudUploaded = true;
+                try {
+                    body.legacyCloudTex = ReadLegacyTex(body.legacyCloudFile);
+                    if (body.legacyCloudTex.width) {
+                        const auto cloudMesh = BuildUnitSphereMesh(&body.legacyCloudTex, {1.0f, 1.0f, 1.0f}, 64, 32, true);
+                        scene_.SetLegacyCloud(body.handle, cloudMesh);
+                    }
+                } catch (const std::exception& err) {
+                    SceneLog(std::string(clientName) + " legacy cloud texture: " + err.what());
+                }
             }
         }
         if (!body.ringFile.empty() && !body.ringUploaded) {
@@ -704,13 +727,28 @@ void OrbiterScene::SelectBodies(const VECTOR3& camera, unsigned width, unsigned 
     const double horizontal = vertical * height / width;
     for (const auto& body : bodies_) {
         if (!body.resolved && &body != local) continue;
+        const auto frame = ObjectFrame(body.handle);
         if (body.kind != BodyKind::Tree && body.legacyUploaded) {
             celestial.legacyBodies.push_back({body.handle,
-                MakeScaledBodyUniform(ObjectFrame(body.handle), camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient)});
+                MakeScaledBodyUniform(frame, camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient), false});
+            if (allowClouds && body.legacyCloudUploaded && body.legacyCloudTex.width) {
+                const auto offset = Subtract(camPos, frame.origin);
+                const double range = std::sqrt(Dot(offset, offset));
+                const double cloudRad = body.radius + body.legacyCloudAlt;
+                if (range > cloudRad) {
+                    const double rot = *static_cast<const double*>(oapiGetObjectParam(body.handle, OBJPRM_PLANET_CLOUDROTATION));
+                    const double cr = std::cos(rot), sr = std::sin(rot);
+                    SceneFrame cloudFrame = frame;
+                    cloudFrame.axes[0] = orbiter::vulkan::Add(Scale(frame.axes[0], cr), Scale(frame.axes[2], -sr));
+                    cloudFrame.axes[2] = orbiter::vulkan::Add(Scale(frame.axes[0], sr), Scale(frame.axes[2], cr));
+                    celestial.legacyBodies.push_back({body.handle,
+                        MakeScaledBodyUniform(cloudFrame, camFrame, sunPos, horizontal, vertical, cloudRad, globalAmbient), true});
+                }
+            }
         }
         if (body.ringUploaded && body.ringTex.width) {
             celestial.rings.push_back({body.handle,
-                MakeScaledBodyUniform(ObjectFrame(body.handle), camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient)});
+                MakeScaledBodyUniform(frame, camFrame, sunPos, horizontal, vertical, body.radius, globalAmbient)});
         }
     }
 }

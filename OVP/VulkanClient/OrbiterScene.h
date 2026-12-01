@@ -158,14 +158,16 @@ private:
         std::string name;
         BodyKind kind = BodyKind::FallbackSphere;
         std::filesystem::path archive;
+        std::filesystem::path legacyCloudFile;
         std::filesystem::path ringFile;
         bool ring1D = false;
         double ringMin = 0.0, ringMax = 0.0;
+        double legacyCloudAlt = 0.0;
         double radius = 1.0;
         std::array<float, 3> albedo{0.75f, 0.75f, 0.75f};
         std::unique_ptr<RunwayTerrain> tiles;
-        TextureData sphereTex, ringTex;
-        bool legacyUploaded = false, ringUploaded = false;
+        TextureData sphereTex, legacyCloudTex, ringTex;
+        bool legacyUploaded = false, legacyCloudUploaded = false, ringUploaded = false;
         bool resolved = false, cloudsChecked = false;
     };
     std::vector<SurfaceBody> bodies_;

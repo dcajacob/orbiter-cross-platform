@@ -17,9 +17,9 @@ PAIRS = (("opengl", "vulkan"), ("opengl", "d3d9"), ("vulkan", "d3d9"))
 DEFAULT_GATE = (45.0, 30.0, 0.75)
 SCENE_GATES = {
     "ksc_night_base": (45.0, 15.0, 0.75),
-    "mars": (45.0, 35.0, 0.55),
-    "venus": (55.0, 30.0, 0.70),
-    "mercury_solar": (45.0, 30.0, None),
+    "mars": (22.0, 8.0, 0.85),
+    "venus": (50.0, 20.0, 0.80),
+    "mercury_solar": (15.0, 2.5, None),
     "city_lights_night": (45.0, 30.0, 0.55),
 }
 
@@ -267,7 +267,7 @@ def evaluate_parity(by_key, primary_scenes):
     feature_specs = (
         ("city_lights_toggle", "city_lights_night", "city_lights_off", 500, 15),
         ("ocean_glint_toggle", "ocean_glint", "ocean_glint_off", 1000, 12),
-        ("planetarium_overlay", "planetarium", "ocean_glint", 200, 15),
+        ("planetarium_overlay", "planetarium", "ocean_glint", 5000, 15),
         ("clouds_off_toggle", "clouds_off", "ocean_glint", 1000, 15),
     )
     feature_checks = {}
@@ -299,6 +299,28 @@ def evaluate_parity(by_key, primary_scenes):
             "passed": all(v["passed"] for v in per_lane.values()),
             "lanes": per_lane,
         }
+
+    merc_lanes = {}
+    min_center_max = 70
+    for lane in LANES:
+        rec = by_key.get(("mercury_solar", lane))
+        if not rec or not rec["capture"]:
+            merc_lanes[lane] = {"passed": False, "error": "missing capture"}
+            continue
+        with Image.open(rec["capture"]) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            crop = rgb.crop((w // 2 - 80, h // 2 - 80, w // 2 + 80, h // 2 + 80))
+            center_max = max(max(hi for _, hi in crop.getextrema()), 0)
+        merc_lanes[lane] = {
+            "center_max": center_max,
+            "min_center_max": min_center_max,
+            "passed": center_max >= min_center_max,
+        }
+    feature_checks["mercury_disc_brightness"] = {
+        "passed": all(v["passed"] for v in merc_lanes.values()),
+        "lanes": merc_lanes,
+    }
 
     pairwise_parity = {}
     for name, _, _, _, _ in primary_scenes:
@@ -392,7 +414,11 @@ def main():
     feature_checks, pairwise_parity = evaluate_parity(by_key, primary_scenes)
     for cname, creport in feature_checks.items():
         details = " ".join(
-            f"{l}={v.get('changed_pixels', -1)}/{v.get('max_diff', -1)}({v['passed']})"
+            (
+                f"{l}={v.get('changed_pixels', -1)}/{v.get('max_diff', -1)}({v['passed']})"
+                if "changed_pixels" in v
+                else f"{l}={v.get('center_max', -1)}/{v.get('min_center_max', -1)}({v['passed']})"
+            )
             for l, v in creport["lanes"].items()
         )
         print(f"FEATURE {cname:20s} passed={creport['passed']} [{details}]", flush=True)

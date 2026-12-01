@@ -17,7 +17,14 @@ void main() {
     vec3 up = normalize(surfaceNormal);
     float day = max(0.0, dot(up, air.sunlight.xyz));
     vec3 rawAlbedo = texture(surfaceTile, texcoord).rgb;
-    vec3 ground = rawAlbedo * (0.012 + 0.988 * sqrt(day));
+    bool isEarth = abs(air.scatter.w - 80.0) < 0.05 && abs(air.scatter.z - 0.0331) < 0.0005;
+    vec3 ground;
+    if (isEarth) {
+        ground = rawAlbedo * (0.012 + 0.988 * sqrt(day));
+    } else {
+        vec3 raw = rawAlbedo * (0.02 + day);
+        ground = 1.3 * raw / (1.0 + dot(raw, vec3(0.2126, 0.7152, 0.0722)));
+    }
     vec3 ray = -normalize(toEye);
     float rangeKm = length(toEye) * 0.001;
     float cloudTransmission = 1.0;

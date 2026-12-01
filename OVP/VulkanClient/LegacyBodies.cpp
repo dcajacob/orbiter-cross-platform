@@ -86,7 +86,7 @@ TextureData ReadLegacyTex(const std::filesystem::path& path)
 }
 
 SceneMesh BuildUnitSphereMesh(const TextureData* texture, const std::array<float, 3>& tint,
-    unsigned lonSegs, unsigned latSegs)
+    unsigned lonSegs, unsigned latSegs, bool translucent)
 {
     SceneMesh mesh;
     lonSegs = std::max(8u, lonSegs);
@@ -122,7 +122,8 @@ SceneMesh BuildUnitSphereMesh(const TextureData* texture, const std::array<float
     material.ambient = {tint[0], tint[1], tint[2], 0.0f};
     material.emission = {0.0f, 0.0f, 0.0f, 0.0f};
     material.specular = {0.0f, 0.0f, 0.0f, 0.0f};
-    mesh.groups.push_back({0, unsigned(mesh.indices.size()), texture ? 1u : 0u, material, DrawPass::Opaque, false, 0});
+    mesh.groups.push_back({0, unsigned(mesh.indices.size()), texture ? 1u : 0u, material,
+        translucent ? DrawPass::Translucent : DrawPass::Opaque, false, 0});
     return mesh;
 }
 

@@ -22,7 +22,7 @@ void main()
         vec3 norm = normalize(Normal);
         vec3 viewDir = normalize( - FragPos);
 
-        vec3 l = vec3(0.0);
+        vec3 l = u_GlobalAmbient;
         for(int i = 0; i < NR_LIGHTS; i++) {
             vec3 diffuse;
             vec3 specular;

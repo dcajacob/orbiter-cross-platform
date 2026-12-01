@@ -40,6 +40,9 @@ public:
 	void RenderStars (OGLCamera *c, VECTOR3 &bgcol);
 	void RenderEcliptic (OGLCamera *c);
 	void Show();
+	const std::vector<VECTOR3>& ConstellationLines() const { return m_clinePts; }
+	const std::vector<VECTOR3>& ConstellationBoundaries() const { return m_cboundPts; }
+	MATRIX3 CelestialRotation() const { return Ecliptic_CelestialAtEpoch(); }
 protected:
 	void LoadGpuConstellationLines ();
 	void LoadGpuStars ();
@@ -65,6 +68,9 @@ private:
 	Shader *m_eclShader;
 	std::unique_ptr<VertexBuffer> m_eclVBO;
 	std::unique_ptr<VertexArray> m_eclVAO;
+
+	std::vector<VECTOR3> m_clinePts;
+	std::vector<VECTOR3> m_cboundPts;
 
 	int lvlid[256];       // star brightness hash table
 };

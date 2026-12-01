@@ -132,6 +132,7 @@ protected:
 	void RenderObjectMarker (oapi::Sketchpad *skp, const VECTOR3 &gpos, const char *label1, const char *label2, int mode, int scale);
 
 	void AddLocalLight (const LightEmitter *le, const vObject *vo, int idx);
+	void RenderPlanetarium ();
 
 private:
 	int viewW, viewH;        // render viewport size
@@ -180,6 +181,7 @@ private:
 	// GDI resources
 	static oapi::UInt32 labelCol[6];
 	oapi::Pen *hLabelPen[6];
+	oapi::Pen *hPlnPen[6]{};
 	oapi::Font *hLabelFont[1];
 	int labelSize[1];
 	oapi::Font *label_font[4];
