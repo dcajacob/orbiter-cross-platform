@@ -1013,6 +1013,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     }
 #endif
     auto* commands = uploadCommands_;
+    const bool hadUploads = commands != nullptr;
     if (commands) {
         if (uploadPass_) SDL_EndGPUCopyPass(uploadPass_);
         uploadCommands_ = nullptr;
@@ -1039,7 +1040,8 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     const auto acquiredAt = SDL_GetTicksNS();
     timings_.acquireNS = acquiredAt - beforeAcquire;
     if (!acquired) {
-        SDL_CancelGPUCommandBuffer(commands);
+        if (hadUploads) SDL_SubmitGPUCommandBuffer(commands);
+        else SDL_CancelGPUCommandBuffer(commands);
         static bool logged = false;
         if (!logged) {
             logged = true;
@@ -1318,7 +1320,10 @@ void Scene::ClearMesh() noexcept
         uploadPass_ = nullptr;
     }
     if (uploadCommands_) {
-        SDL_CancelGPUCommandBuffer(uploadCommands_);
+        // Persistent textures (emptyCloud_, menu/GUI panelTextures_) outlive
+        // world loads; flush recorded uploads before idling so their GPU
+        // contents are never discarded.
+        SDL_SubmitGPUCommandBuffer(uploadCommands_);
         uploadCommands_ = nullptr;
     }
     SDL_WaitForGPUIdle(device_);
