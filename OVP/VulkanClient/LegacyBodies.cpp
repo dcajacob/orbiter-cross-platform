@@ -241,7 +241,7 @@ SceneUniform MakeScaledBodyUniform(const SceneFrame& body, const SceneFrame& cam
         if (i < 3) uniform.light[i] = distance > 0.0 ? float(Dot(body.axes[i], sunlight) / distance) : 0.0f;
     }
     uniform.lighting[0] = 1.0f;
-    uniform.lighting[1] = std::max(globalAmbient, 0.45f);
+    uniform.lighting[1] = globalAmbient;
     uniform.lighting[2] = globalAmbient;
     return uniform;
 }

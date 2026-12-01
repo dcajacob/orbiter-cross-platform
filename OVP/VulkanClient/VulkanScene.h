@@ -55,6 +55,8 @@ struct SceneUniform {
     float eye[4];
     std::array<float, 16> shadowTransform{};
     float lighting[4]{1.0f, 0.0f, 0.0f, 0.0f}; // sunVisibility, ambientFill, globalAmbient, unused
+    std::array<float, 4> sunColor{1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, 4> hazeColor{0.42f, 0.61f, 0.80f, 0.0f};
 };
 
 struct LegacyBodyDraw {
@@ -346,7 +348,7 @@ private:
     SDL_GPUSampler* shadowSampler_ = nullptr;
     bool trace_ = false;
     std::map<OBJHANDLE, std::map<TileKey, GroundTile>> terrainTiles_;
-    void DrawTerrain(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, const BodyView&);
+    void DrawTerrain(SDL_GPURenderPass*, SDL_GPUCommandBuffer*, const BodyView&, const std::array<float, 4>& distantBg = {});
     unsigned width_ = 0;
     unsigned height_ = 0;
     bool claimed_ = false;

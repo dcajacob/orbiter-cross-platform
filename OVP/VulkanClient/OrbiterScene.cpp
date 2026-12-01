@@ -60,6 +60,76 @@ SceneUniform MakeUniform(const SceneFrame& frame, const SceneFrame& camera, cons
     return uniform;
 }
 
+std::array<float, 4> BodyHazeColor(OBJHANDLE body)
+{
+    std::array<float, 4> hazeColor{0.42f, 0.61f, 0.80f, 0.0f};
+    if (!body || !oapiPlanetHasAtmosphere(body)) return hazeColor;
+    char name[256]{};
+    oapiGetObjectName(body, name, sizeof(name) - 1);
+    if (std::strcmp(name, "Earth") == 0) return {0.42f, 0.61f, 0.80f, 1.0f};
+    const auto* atm = oapiGetPlanetAtmConstants(body);
+    if (!atm) return hazeColor;
+    const auto* haze = static_cast<const VECTOR3*>(oapiGetObjectParam(body, OBJPRM_PLANET_HAZECOLOUR));
+    const VECTOR3 c = haze ? Scale(Add(atm->color0, *haze), 0.5) : atm->color0;
+    return {float(std::clamp(c.x, 0.0, 1.0)), float(std::clamp(c.y, 0.0, 1.0)),
+            float(std::clamp(c.z, 0.0, 1.0)), 1.0f};
+}
+
+float SurfaceAtmosphericAmbient(OBJHANDLE body, double elevation, float globalAmbient)
+{
+    if (!body || !oapiPlanetHasAtmosphere(body)) return globalAmbient;
+    const auto* atm = oapiGetPlanetAtmConstants(body);
+    if (!atm) return globalAmbient;
+    const float density = float(std::log1p(std::max(0.0, atm->rho0)));
+    const float amb0 = std::min(0.7f, density * 0.4f);
+    const float twilight = amb0 * std::clamp((float(elevation) + 0.242f) / 0.342f, 0.0f, 1.0f) - 0.05f;
+    return std::max(globalAmbient, twilight);
+}
+
+std::array<float, 4> SolarAtmosphericColor(const BodyView& view, double radius, double dist, double zenithCos)
+{
+    std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
+    if (!view.atmosphere || view.atmScatter[3] <= 0.0f || radius <= 0.0 || dist <= 0.0) return color;
+    const double rKm = dist * 0.001, Rkm = radius * 0.001;
+    const double topKm = double(view.atmScatter[3]);
+    const double hScale = std::max(1.0, double(view.atmColor[3]));
+    const double dustScale = std::max(0.5, 0.25 * hScale);
+    const double altKm = rKm - Rkm;
+    const double closestKm = rKm * std::sqrt(std::max(0.0, 1.0 - zenithCos * zenithCos)) - Rkm;
+    if (altKm > topKm && (zenithCos >= 0.0 || closestKm >= topKm)) return color;
+    double startR = rKm, outward = zenithCos, lenKm = 0.0, mult = 1.0;
+    if (altKm <= topKm) {
+        const double b = rKm * outward;
+        const double exitR = Rkm + topKm;
+        lenKm = std::max(0.0, std::sqrt(std::max(0.0, b * b + (exitR - rKm) * (exitR + rKm))) - b);
+    } else {
+        startR = Rkm + std::max(0.0, closestKm);
+        const double exitR = Rkm + topKm;
+        lenKm = std::sqrt(std::max(0.0, (exitR - startR) * (exitR + startR)));
+        outward = 0.0;
+        mult = 2.0;
+    }
+    if (lenKm <= 0.0) return color;
+    const double stepKm = lenKm / 7.0;
+    double raySum = 0.0, mieSum = 0.0;
+    for (int i = 0; i < 7; ++i) {
+        const double d = (i + 0.5) * stepKm;
+        const double h = std::max(0.0, std::sqrt(std::max(0.0, startR * startR + d * (2.0 * startR * outward + d))) - Rkm);
+        raySum += std::exp(-std::min(20.0, h / hScale));
+        mieSum += std::exp(-std::min(20.0, h / dustScale));
+    }
+    double peak = 0.0;
+    for (int c = 0; c < 3; ++c) {
+        const double depth = double(view.atmScatter[c]) * (raySum + 0.35 * mieSum) * (mult * stepKm);
+        color[c] = float(std::exp(-depth));
+        peak = std::max(peak, double(color[c]));
+    }
+    if (peak > 1e-4 && peak < 1.0) {
+        for (int c = 0; c < 3; ++c) color[c] /= float(peak);
+    }
+    return color;
+}
+
 } // namespace
 
 OrbiterScene::~OrbiterScene()
@@ -384,7 +454,11 @@ void OrbiterScene::AppendMesh(MESHHANDLE mesh, SceneMesh& ship, std::vector<Vert
         } else if (dgCockpit) {
             const bool backlit = materialIndex == 0 || materialIndex == 11 || materialIndex == 17
                 || materialIndex == 18 || materialIndex == 28;
-            for (unsigned c = 0; c < 3; ++c) material.emission[c] *= backlit ? 0.85f : 0.045f;
+#ifdef ORBITER_DXVK_NATIVE
+            for (unsigned c = 0; c < 3; ++c) material.emission[c] *= backlit ? 0.85f : 0.20f;
+#else
+            for (unsigned c = 0; c < 3; ++c) material.emission[c] *= backlit ? 0.85f : 0.25f;
+#endif
             material.ambient[3] = 1.0f;
             if (materials == 31 && materialIndex == 30) {
                 // Faceplate markings follow the DG's stock legend rheostat.
@@ -1112,6 +1186,8 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
                 globalAmbient = float(*amb) / 255.0f;
 #endif
             double sunVis = 1.0, orbitalFill = 0.0;
+            float airFill = 0.0f;
+            uniform.hazeColor = BodyHazeColor(activeBody_);
             if (activeBody_ && activeRadius_ > 0.0) {
                 VECTOR3 planetPos;
                 oapiGetGlobalPos(activeBody_, &planetPos);
@@ -1128,11 +1204,16 @@ OrbiterScene::VesselUpdate OrbiterScene::UpdateVessels(const SceneFrame& camera,
                         sunVis = SolarVisibility(activeRadius_, dist, solarAngle, zenithCos);
 #ifndef _WIN32
                     orbitalFill = orbiter::production::OrbitalVesselFill(activeRadius_, dist, zenithCos);
+                    if (const auto* atm = oapiGetPlanetAtmConstants(activeBody_); atm && atm->rho0 > 0.0 && vessel->GetAtmRef() == activeBody_) {
+                        const float airFrac = float(std::clamp(vessel->GetAtmDensity() / atm->rho0, 0.0, 1.0));
+                        airFill = airFrac * SurfaceAtmosphericAmbient(activeBody_, zenithCos, globalAmbient);
+                    }
 #endif
+                    uniform.sunColor = SolarAtmosphericColor(view, activeRadius_, dist, zenithCos);
                 }
             }
             uniform.lighting[0] = float(sunVis);
-            uniform.lighting[1] = std::max(globalAmbient, float(orbitalFill));
+            uniform.lighting[1] = std::max({globalAmbient, float(orbitalFill), airFill});
             uniform.lighting[2] = globalAmbient;
             uniform.lighting[3] = 0.0f;
             draws_.push_back({handle, uniform});
@@ -1284,6 +1365,7 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
         }
     }
     auto groundUniform = MakeUniform(groundFrame, camera, SunPosition(), view.horizontal, view.vertical);
+    groundUniform.hazeColor = BodyHazeColor(activeBody_);
     double groundSunVis = 1.0;
     float groundAmbient = globalAmbient;
     if (activeBody_ && activeRadius_ > 0.0) {
@@ -1300,14 +1382,8 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
             const double solarAngle = std::asin(std::min(1.0, starRadius / sunDist));
             if (sunDist >= dist - activeRadius_)
                 groundSunVis = SolarVisibility(activeRadius_, dist, solarAngle, elev);
-            if (view.atmosphere) {
-                if (const auto* atm = oapiGetPlanetAtmConstants(activeBody_)) {
-                    const float density = float(std::log1p(std::max(0.0, atm->rho0)));
-                    const float amb0 = std::min(0.7f, density * 0.4f);
-                    const float twilight = amb0 * std::clamp((float(elev) + 0.242f) / 0.342f, 0.0f, 1.0f) - 0.05f;
-                    groundAmbient = std::max(globalAmbient, twilight);
-                }
-            }
+            groundAmbient = SurfaceAtmosphericAmbient(activeBody_, elev, globalAmbient);
+            groundUniform.sunColor = SolarAtmosphericColor(view, activeRadius_, dist, elev);
         }
     }
     groundUniform.lighting[0] = float(groundSunVis);

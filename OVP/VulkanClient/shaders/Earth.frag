@@ -34,5 +34,6 @@ void main() {
         orbitalGround = LitByVessels(orbitalGround,toEye,surfaceNormal,texture(surfaceTile,texcoord).rgb,vec3(0),0);
         lit = mix(lit,discHaze(ray,orbitalClouds(ray,rangeKm,orbitalGround)),air.orbital.x);
     }
+    lit += air.distantBg.rgb;
     color = vec4(lit,1.0);
 }

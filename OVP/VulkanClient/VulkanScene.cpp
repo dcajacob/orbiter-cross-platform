@@ -910,8 +910,8 @@ void Scene::ShutdownGui() {}
 #endif
 
 namespace {
-struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; std::array<float,4> scatter, airColor; };
-AirUniform Atmosphere(const BodyView& view)
+struct AirUniform { float eye[4], sun[4], right[4], up[4], forward[4], clouds[4]; std::array<float,4> cloudWindow; orbiter::graphics::OrbitalAppearance orbital; std::array<float,4> scatter, airColor, distantBg; };
+AirUniform Atmosphere(const BodyView& view, const std::array<float, 4>& distantBg = {})
 {
     AirUniform air{};
     for (int i = 0; i < 3; ++i) {
@@ -930,12 +930,13 @@ AirUniform Atmosphere(const BodyView& view)
     air.orbital = view.orbital;
     air.scatter = view.atmScatter;
     air.airColor = view.atmColor;
+    air.distantBg = distantBg;
     air.sun[3] = view.atmosphere ? 1.0f : 0.0f;
     return air;
 }
 } // namespace
 
-void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, const BodyView& view)
+void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands, const BodyView& view, const std::array<float, 4>& distantBg)
 {
     SDL_BindGPUGraphicsPipeline(pass, terrain_);
     BindCloudMap(pass, view.body, 1, view.orbital.parameters[0]>0);
@@ -952,7 +953,7 @@ void Scene::DrawTerrain(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands,
     const auto local = localLights_.ForReceiver(bodyProjection.projection);
     SDL_PushGPUFragmentUniformData(commands, 1, &local, sizeof(local));
     bodyProjection.light[3] = view.atmosphere ? 0.0f : 1.0f;
-    const auto air = Atmosphere(view);
+    const auto air = Atmosphere(view, distantBg);
     SDL_PushGPUFragmentUniformData(commands, 0, &air, sizeof(air));
     for (auto& [key, tile] : terrainTiles_[view.body]) {
         tile.inView = false;
@@ -1093,7 +1094,17 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
     surface.light[3] = view.atmosphere ? 0.0f : 1.0f;
     for (auto& entry : bases_) PrepareBaseShadow(commands, entry.second, surface);
     auto* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
-    for (const auto& body : distant) DrawTerrain(pass, commands, body);
+    std::array<float, 4> distantBg{};
+    if (view.atmosphere) {
+        const float r = std::clamp(view.atmColor[0], 0.0f, 1.0f) * celestial.skyBrightness;
+        const float g = std::clamp(view.atmColor[1], 0.0f, 1.0f) * celestial.skyBrightness;
+        const float b = std::clamp(view.atmColor[2], 0.0f, 1.0f) * celestial.skyBrightness;
+        const float a = view.orbital.dayBase[3];
+        distantBg = {r * (1.0f - a) + view.orbital.dayBase[0] * a,
+                     g * (1.0f - a) + view.orbital.dayBase[1] * a,
+                     b * (1.0f - a) + view.orbital.dayBase[2] * a, 0.0f};
+    }
+    for (const auto& body : distant) DrawTerrain(pass, commands, body, distantBg);
     if (view.body && terrainTiles_.find(view.body) != terrainTiles_.end()) DrawTerrain(pass, commands, view);
     if (!celestial.legacyBodies.empty()) {
         const auto noLights = localLights_.ForReceiver(ground.projection);

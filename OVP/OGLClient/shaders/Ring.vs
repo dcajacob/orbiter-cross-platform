@@ -11,6 +11,7 @@ uniform mat4 u_Model;
 out vec2 TexCoord;
 out vec3 FragPos;
 out vec3 Normal;
+out vec3 LocalPos;
 out float flogz;
 
 void main()
@@ -20,5 +21,6 @@ void main()
 
    	TexCoord = a_TexCoord;
     FragPos = vec3(u_Model * vec4(a_Position, 1.0));
-    Normal = mat3(transpose(inverse(u_Model))) * a_Normal;  
+    Normal = mat3(transpose(inverse(u_Model))) * a_Normal;
+    LocalPos = a_Position;
 }

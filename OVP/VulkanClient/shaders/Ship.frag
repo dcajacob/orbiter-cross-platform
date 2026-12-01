@@ -18,6 +18,8 @@ layout(set=3,binding=0,std140) uniform Material {
 layout(location=0) out vec4 color;
 layout(location=6) flat in float airless;
 layout(location=7) flat in vec2 lightingParams;
+layout(location=9) flat in vec3 sunRgb;
+layout(location=10) flat in vec3 hazeRgb;
 void main() {
     vec4 texel = texture(skin, texcoord);
     // Live MFD surfaces already contain the instrument color. The HUD uses
@@ -39,6 +41,8 @@ void main() {
     if (alpha < 0.01) discard;
     float sunVis = clamp(lightingParams.x, 0.0, 1.0);
     float ambFill = cockpit > 0.5 ? max(lightingParams.y, 0.22 * sunVis) : lightingParams.y;
+    float directGain = cockpit > 0.5 ? 0.55 : 0.85;
+    vec3 directLight = directGain * sunVis * sunRgb;
     vec3 lit;
     if (material.emission.a == 0.0) {
         vec3 n = normalize(surfaceNormal);
@@ -48,7 +52,7 @@ void main() {
             float ink = max(max(texel.r, texel.g), texel.b);
             lamp *= mix(0.04, 1.0, smoothstep(0.4, 0.75, ink));
         }
-        lit = texel.rgb * (ambFill * material.ambient.rgb + 0.85 * sunVis * incidence * material.diffuse.rgb)
+        lit = texel.rgb * (ambFill * material.ambient.rgb + incidence * material.diffuse.rgb * directLight)
             + material.emission.rgb * lamp;
         if (incidence > 0.0 && sunVis > 0.0 && material.specular.w > 0.0) {
             float highlight = max(dot(reflect(-toLight, n), normalize(toEye)), 0.0);
@@ -59,13 +63,17 @@ void main() {
                 power = clamp(2.0 / max(0.002, pow(finish.b, 4.0)) - 2.0, 1.0, 256.0);
                 reflectance = mix(reflectance, texel.rgb, finish.a);
             }
-            lit += 0.85 * sunVis * reflectance * pow(highlight, power);
+            lit += reflectance * pow(highlight, power) * directLight;
+        }
+        if (cockpit > 0.5) {
+            float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+            lit *= 1.15 / (1.0 + luma);
         }
     } else {
         float haze = (1.0-airless) * smoothstep(4000.0, 65000.0, distanceAlongView);
-        float illumination = ambFill + 0.85 * sunVis * max(dot(normalize(surfaceNormal), toLight), 0.0);
+        vec3 illumination = vec3(ambFill) + max(dot(normalize(surfaceNormal), toLight), 0.0) * directLight;
         lit = texel.rgb * material.diffuse.rgb * illumination;
-        if (material.emission.a == 1.0) lit = mix(lit, vec3(0.42, 0.61, 0.80), haze);
+        if (material.emission.a == 1.0) lit = mix(lit, hazeRgb, haze);
         if (material.emission.a == 2.0) alpha *= 1.0 - haze;
     }
     if (material.emission.a < 1.5)

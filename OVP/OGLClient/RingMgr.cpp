@@ -114,21 +114,25 @@ bool RingManager::Render (OGLCamera *c, glm::mat4 &mWorld, bool front)
 		{0,0,0,1},
 		{0,0,0,1},
 		{0,0,0,1},
-		{0.5,0.5,0.5,1},0
+		{1.0,1.0,1.0,1},0
 	};
 
+	VECTOR3 ppos{}, spos{};
+	oapiGetGlobalPos(vp->Object(), &ppos);
+	if (OBJHANDLE star = oapiGetGbodyByIndex(0)) oapiGetGlobalPos(star, &spos);
+	VECTOR3 toSun = spos - ppos;
+	const double slen = length(toSun);
+	if (slen > 0.0) toSun /= slen; else toSun = _V(1, 0, 0);
+	const glm::vec3 sunLocal(float(dotp(xaxis, toSun)), float(dotp(yaxis, toSun)), float(dotp(zaxis, toSun)));
+	const oapi::UInt32* ambPrm = static_cast<const oapi::UInt32*>(g_client->GetConfigParam(CFGPRM_AMBIENTLEVEL));
+	const float ringAmbient = ambPrm ? float(*ambPrm) / 255.0f : 0.05f;
+
 	Renderer::Bind(ringShader);
-/*
-	const VECTOR3 &sd = g_client->GetScene()->GetSunDir();
-	glm::vec3 sundir;
-	sundir.x = sd.x;
-	sundir.y = sd.y;
-	sundir.z = sd.z;
-*/
 	auto *vp = c->GetViewProjectionMatrix();
 	ringShader->SetMat4("u_ViewProjection",*vp);
 	ringShader->SetMat4("u_Model",World);
-//	ringShader->SetVec3("u_SunDir", sundir);
+	ringShader->SetVec3("u_SunDir", sunLocal);
+	ringShader->SetFloat("u_RingAmbient", ringAmbient);
 
 	ringShader->SetVec4("u_Material.ambient", defmat.ambient);
 	ringShader->SetVec4("u_Material.emissive", defmat.emissive);

@@ -193,7 +193,16 @@ struct Scene::Device {
     // destruction ends their lifetime.
     std::map<const TextureData*, CachedImage> panelTextures;
     std::map<OBJHANDLE, Ship> ships;
-    std::map<unsigned, Mesh> bases;
+    struct BaseEntry {
+        Mesh mesh;
+        std::vector<Vertex> vertices;
+        Com<IDirect3DVertexBuffer9> shadow;
+        bool castsShadows = false;
+        bool shadowValid = false;
+        float sunX = 0, sunY = 0, sunZ = 0;
+        float groundY = 0;
+    };
+    std::map<unsigned, BaseEntry> bases;
     std::map<OBJHANDLE, Tiles> terrainTiles;
     DWORD anisotropy = 1, meshAnisotropy = 1;
     int meshMipPolicy = 1;
@@ -457,7 +466,9 @@ struct Scene::Device {
         const double radius = planetBody->Size();
         const double visibility = toSun < distance - radius ? 1. :
             SolarVisibility(radius, distance, sunAngle, elevation);
-        const float fill = float(orbiter::production::OrbitalVesselFill(radius, distance, elevation));
+        const bool vcInternal = oapiCameraInternal() && oapiCockpitMode() == COCKPIT_VIRTUAL && handle == oapiGetFocusObject();
+        const float fill = std::max(vcInternal ? 0.22f : 0.f,
+            float(orbiter::production::OrbitalVesselFill(radius, distance, elevation)));
         if (terrainProfile) {
             VECTOR3 camera;
             oapiCameraGlobalPos(&camera);
@@ -765,7 +776,8 @@ struct Scene::Device {
         const auto draw = std::find_if(visible.begin(), visible.end(), [focus](const VesselDraw& v) {
             return v.handle == focus;
         });
-        if (vesselShadowMode <= 0 || draw == visible.end() || ships.at(focus).radius <= 0) {
+        if (vesselShadowMode <= 0 || (oapiCameraInternal() && oapiCockpitMode() == COCKPIT_VIRTUAL) ||
+            draw == visible.end() || ships.at(focus).radius <= 0) {
             shadowedVessel = nullptr;
             return;
         }
@@ -854,7 +866,7 @@ struct Scene::Device {
         gpu->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, taps);
     }
 
-    void DrawShadowCasters()
+    void DrawShadowCasters(bool includeBases = true)
     {
         for (auto& [id, ship] : ships) {
             if (!ship.shadow) continue;
@@ -864,6 +876,17 @@ struct Scene::Device {
                 BindGroup(ship.mesh, group);
                 Check(gpu->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, ship.mesh.vertexCount,
                     group.firstIndex, group.indexCount / 3), "Draw projected vessel shadow");
+            }
+        }
+        if (!includeBases) return;
+        for (auto& [index, entry] : bases) {
+            if (!entry.shadow || !entry.castsShadows) continue;
+            BindVertexData(entry.mesh, entry.shadow.get());
+            for (const auto& group : entry.mesh.groups) {
+                if (group.pass != DrawPass::Opaque || !group.castsShadow || !group.indexCount) continue;
+                BindGroup(entry.mesh, group);
+                Check(gpu->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, entry.mesh.vertexCount,
+                    group.firstIndex, group.indexCount / 3), "Draw projected base shadow");
             }
         }
     }
@@ -900,7 +923,7 @@ struct Scene::Device {
         gpu->SetRenderState(D3DRS_STENCILPASS,D3DSTENCILOP_REPLACE);
         gpu->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
         gpu->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
-        DrawShadowCasters();
+        DrawShadowCasters(false);
         gpu->SetRenderState(D3DRS_STENCILENABLE,FALSE);
     }
 
@@ -908,8 +931,31 @@ struct Scene::Device {
     {
         gpu->SetTexture(3, blackTexture.get());
         if (terrainShadowing <= 0 || groundShadowOpacity <= 0.f) return false;
-        if (!std::any_of(ships.begin(), ships.end(), [](const auto& entry) { return bool(entry.second.shadow); }))
-            return false;
+        const bool baseSunlit = ground.light[1] >= 0.07f;
+        bool hasCasters = std::any_of(ships.begin(), ships.end(), [](const auto& entry) { return bool(entry.second.shadow); });
+        if (baseSunlit) {
+            const float rx = ground.light[0] / ground.light[1], rz = ground.light[2] / ground.light[1];
+            for (auto& [index, entry] : bases) {
+                if (!entry.castsShadows || entry.vertices.empty()) continue;
+                const bool moved = !entry.shadowValid ||
+                    std::abs(ground.light[0] - entry.sunX) + std::abs(ground.light[1] - entry.sunY) + std::abs(ground.light[2] - entry.sunZ) > 0.001f;
+                if (moved) {
+                    std::vector<Vertex> projected = entry.vertices;
+                    for (auto& v : projected) {
+                        const float h = std::max(0.0f, v.position[1] - entry.groundY);
+                        v.position[0] -= h * rx;
+                        v.position[2] -= h * rz;
+                        v.position[1] = entry.groundY + 0.025f;
+                    }
+                    if (entry.shadow) Upload(entry.shadow.get(), projected);
+                    else entry.shadow = Vertices(projected);
+                    entry.sunX = ground.light[0]; entry.sunY = ground.light[1]; entry.sunZ = ground.light[2];
+                    entry.shadowValid = true;
+                }
+                hasCasters |= bool(entry.shadow);
+            }
+        }
+        if (!hasCasters) return false;
 
         IDirect3DSurface9* raw = nullptr;
         Check(gpu->GetRenderTarget(0, &raw), "Get shadow receiver target");
@@ -944,7 +990,7 @@ struct Scene::Device {
         Use(shadow);
         Camera(ground);
         Constants(13, white);
-        DrawShadowCasters();
+        DrawShadowCasters(baseSunlit);
         SetMinification(anisotropy);
         Check(gpu->SetRenderTarget(0, back.get()), "Restore main render target");
         if (shadowMaskDepth) Check(gpu->SetDepthStencilSurface(sceneDepth.get()), "Restore scene depth");
@@ -1245,14 +1291,14 @@ struct Scene::Device {
         // Base imagery and runway markings are ground decals in draw order.
         gpu->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
         Use(base);
-        for (auto& [index, mesh] : bases) Draw(mesh, DrawPass::BaseTile);
+        for (auto& [index, entry] : bases) Draw(entry.mesh, DrawPass::BaseTile);
         // Pavement follows the terrain. Pull it toward the eye by one pixel's
         // depth slope in reverse Z, keeping real terrain occluders depth-tested.
         constexpr float pavementSlope = 1.0f;
         DWORD slopeBits;
         std::memcpy(&slopeBits, &pavementSlope, sizeof(slopeBits));
         gpu->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, slopeBits);
-        for (auto& [index, mesh] : bases) Draw(mesh, DrawPass::Pavement);
+        for (auto& [index, entry] : bases) Draw(entry.mesh, DrawPass::Pavement);
         gpu->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
         gpu->SetTexture(4,vesselMap.get());
         gpu->SetSamplerState(4,D3DSAMP_MINFILTER,D3DTEXF_POINT);
@@ -1275,7 +1321,7 @@ struct Scene::Device {
             Camera(ground);
             BindLights(ground, true);
             if (split) CloudInterval(ground,earth,interval);
-            for (auto& [index, mesh] : bases) Draw(mesh, pass);
+            for (auto& [index, entry] : bases) Draw(entry.mesh, pass);
             SetMinification(meshAnisotropy);
             for (const auto& draw : visibleShips) {
                 gpu->SetPixelShaderConstantF(52,draw.handle == shadowedVessel ? shadowParameters.data() : black.data(),1);
@@ -1513,7 +1559,34 @@ void Scene::SetShadow(OBJHANDLE handle, const std::vector<Vertex>& vertices)
     else ship.shadow = d3d_->Vertices(vertices);
 }
 
-void Scene::AddBase(unsigned index, const SceneMesh& mesh, bool) { d3d_->bases[index] = d3d_->Geometry(mesh); }
+void Scene::AddBase(unsigned index, const SceneMesh& mesh, bool shadows)
+{
+    auto& entry = d3d_->bases[index];
+    entry = {};
+    entry.mesh = d3d_->Geometry(mesh);
+    entry.castsShadows = shadows;
+    if (!shadows || mesh.vertices.empty()) return;
+    entry.vertices = mesh.vertices;
+    float floorY = std::numeric_limits<float>::max();
+    bool foundFloor = false;
+    for (const auto& group : mesh.groups) {
+        if (group.pass != DrawPass::Pavement && group.pass != DrawPass::BaseTile) continue;
+        for (unsigned i = 0; i < group.indexCount; ++i) {
+            floorY = std::min(floorY, mesh.vertices[mesh.indices[group.firstIndex + i]].position[1]);
+            foundFloor = true;
+        }
+    }
+    if (!foundFloor) {
+        for (const auto& group : mesh.groups) {
+            if (group.pass != DrawPass::Opaque || !group.castsShadow) continue;
+            for (unsigned i = 0; i < group.indexCount; ++i) {
+                floorY = std::min(floorY, mesh.vertices[mesh.indices[group.firstIndex + i]].position[1]);
+                foundFloor = true;
+            }
+        }
+    }
+    entry.groundY = foundFloor ? floorY : 0.0f;
+}
 void Scene::RemoveBase(unsigned index) noexcept { d3d_->bases.erase(index); }
 
 void Scene::StageTile(OBJHANDLE body, const TileKey& key, const TerrainMesh& source)
@@ -1693,6 +1766,16 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
         // Other resolved bodies share the reverse-Z buffer and have independent tile caches.
         // Use the stock planet surface shader without the local body's projected shadows.
         device.gpu->SetTexture(3, device.blackTexture.get());
+        Color distantBg = black;
+        if (earth.atmosphere) {
+            const DWORD bg = SkyBackground(earth, device.skyTint, device.skyScaleAlt);
+            distantBg = {float((bg >> 16) & 0xff) / 255.f, float((bg >> 8) & 0xff) / 255.f, float(bg & 0xff) / 255.f, 0.f};
+            const float a = earth.orbital.dayBase[3];
+            if (a > 0.f) {
+                for (int c = 0; c < 3; ++c)
+                    distantBg[c] = distantBg[c] * (1.f - a) + earth.orbital.dayBase[c] * a;
+            }
+        }
         for (const auto& body : distant) {
             const auto tiles = device.terrainTiles.find(body.body);
             if (tiles == device.terrainTiles.end()) continue;
@@ -1700,7 +1783,7 @@ bool Scene::Present(const std::vector<VesselDraw>& ships, const SceneUniform& gr
             device.Constants(9, white);
             device.Constants(10, {device.atmosphere[2], device.atmosphere[2], device.atmosphere[2], 1});
             device.Constants(14, {1,0,1,0});
-            device.Constants(15, black);
+            device.Constants(15, distantBg);
             device.Constants(16, white);
             device.Constants(17, white);
             device.Constants(26, black);
