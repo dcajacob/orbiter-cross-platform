@@ -430,7 +430,7 @@ void DefaultPanel::Render ()
 	int i, j, vofs, visflag;
 	char *cb;
 	GroupSpec *grp;
-	static MATRIX3 transf = {1,-0.5,0, 0,1,-0.5, 0,0,1};
+	static MATRIX3 transf = {1,0,-0.5, 0,1,-0.5, 0,0,1};
 	bool upd_fuel;
 
 	for (i = 0; i < 2; i++) {
