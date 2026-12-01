@@ -152,7 +152,7 @@ void HUD::RenderDefault ()
 	UpdateMesh (ivtx, iidx);
 
 	if (ivtx && iidx) {
-		static MATRIX3 transf = {1,-0.5,0, 0,1,-0.5, 0,0,1};
+		static MATRIX3 transf = {1,0,-0.5, 0,1,-0.5, 0,0,1};
 		GroupSpec *gs = hudMesh.GetGroup(0);
 		oapi::UInt32 nvtx = gs->nVtx;
 		oapi::UInt32 nidx = gs->nIdx;
@@ -167,7 +167,7 @@ void HUD::RenderDefault ()
 
 void HUD::RenderCustom (MESHHANDLE hMesh, SURFHANDLE *hTex)
 {
-	static MATRIX3 transf = {1,-0.5,0, 0,1,-0.5, 0,0,1};
+	static MATRIX3 transf = {1,0,-0.5, 0,1,-0.5, 0,0,1};
 	float intens = (float)orbiter::production::CockpitPane()->HudIntens();
 	gc->clbkRender2DPanel (hTex, hMesh, &transf, intens, transp);
 }

@@ -35,8 +35,8 @@ void Scene::PanelGroup(const TextureData* image, const MESHGROUP& group, const M
             return;
         }
         const auto& v = group.Vtx[group.Idx[i]];
-        panelVertices_.push_back({float(v.x*tx.m11 + v.y*tx.m12 + tx.m13),
-            float(v.x*tx.m21 + v.y*tx.m22 + tx.m23), v.tu, v.tv});
+        panelVertices_.push_back({float(v.x*tx.m11 + tx.m13),
+            float(v.y*tx.m22 + tx.m23), v.tu, v.tv});
     }
     panelBatches_.push_back({image ? image : &panelWhite_, first, group.nIdx, alpha, additive});
 }
