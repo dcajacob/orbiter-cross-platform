@@ -14,6 +14,7 @@ in vec3 Normal;
 in vec3 Tangent;
 in float flogz;
 uniform bool u_NormalMap;
+uniform float u_DepthPull;
 
 vec3 CalcNormal()
 {
@@ -84,7 +85,7 @@ void main()
 	color.a = cTex.a;
 //    color = min(cTex,1);
 
-    gl_FragDepth = FS_LOGZ(flogz);
+	gl_FragDepth = FS_LOGZ(max(1e-6, flogz * (1.0 - u_DepthPull)));
 
 /*
     // ambient

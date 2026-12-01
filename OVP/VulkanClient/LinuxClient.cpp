@@ -463,7 +463,19 @@ public:
         std::memcpy(tex->pixels.data(), pixels.data(), pixels.size());
         return true;
     }
-    bool clbkGetRenderParam(oapi::UInt32, oapi::UInt32*) const override { return false; }
+    bool clbkGetRenderParam(oapi::UInt32 param, oapi::UInt32* value) const override
+    {
+        if (!value) return false;
+        switch (param) {
+        case RP_COLOURDEPTH:     *value = 32; return true;
+        case RP_ZBUFFERDEPTH:    *value = 24; return true;
+        case RP_STENCILDEPTH:    *value = 8;  return true;
+        case RP_MAXLIGHTS:       *value = 8;  return true;
+        case RP_ISTLDEVICE:      *value = 1;  return true;
+        case RP_REQUIRETEXPOW2:  *value = 0;  return true;
+        default:                 return false;
+        }
+    }
     bool clbkScaleBlt(SURFHANDLE tgt, oapi::UInt32 tx, oapi::UInt32 ty, oapi::UInt32 tw, oapi::UInt32 th,
         SURFHANDLE src, oapi::UInt32 sx, oapi::UInt32 sy, oapi::UInt32 sw, oapi::UInt32 sh, oapi::UInt32 flag) const override
     { return scene_.ScaleBlit(tgt, tx, ty, tw, th, src, sx, sy, sw, sh, flag); }

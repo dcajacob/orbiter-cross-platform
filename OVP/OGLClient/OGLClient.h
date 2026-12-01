@@ -60,6 +60,7 @@ public:
 
 		VECTOR3 backgroungColor;
 		OGLMaterial material;
+		float depthPull;
 	} mRenderContext;
 
 	OGLMeshManager *GetMeshManager() { return mMeshManager.get(); }

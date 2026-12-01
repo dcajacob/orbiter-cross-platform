@@ -8,6 +8,103 @@
 
 namespace orbiter::vulkan {
 namespace {
+std::vector<char32_t> DecodeUtf8(const std::string& text)
+{
+    std::vector<char32_t> out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size();) {
+        const unsigned char b0 = static_cast<unsigned char>(text[i]);
+        if (b0 < 0x80) {
+            out.push_back(b0);
+            ++i;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < text.size() && (static_cast<unsigned char>(text[i + 1]) & 0xC0) == 0x80) {
+            out.push_back((char32_t(b0 & 0x1F) << 6) | char32_t(text[i + 1] & 0x3F));
+            i += 2;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < text.size()
+            && (static_cast<unsigned char>(text[i + 1]) & 0xC0) == 0x80
+            && (static_cast<unsigned char>(text[i + 2]) & 0xC0) == 0x80) {
+            out.push_back((char32_t(b0 & 0x0F) << 12) | (char32_t(text[i + 1] & 0x3F) << 6) | char32_t(text[i + 2] & 0x3F));
+            i += 3;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < text.size()
+            && (static_cast<unsigned char>(text[i + 1]) & 0xC0) == 0x80
+            && (static_cast<unsigned char>(text[i + 2]) & 0xC0) == 0x80
+            && (static_cast<unsigned char>(text[i + 3]) & 0xC0) == 0x80) {
+            out.push_back((char32_t(b0 & 0x07) << 18) | (char32_t(text[i + 1] & 0x3F) << 12)
+                | (char32_t(text[i + 2] & 0x3F) << 6) | char32_t(text[i + 3] & 0x3F));
+            i += 4;
+        } else {
+            out.push_back(char32_t(b0));
+            ++i;
+        }
+    }
+    return out;
+}
+
+void BlitRotatedPremultiplied(SDL_Surface* src, SDL_Surface* dst, int anchorX, int anchorY,
+    int originX, int originY, int ax, int ay, int deg10)
+{
+    if (!src || !dst) return;
+    if (SDL_MUSTLOCK(src)) SDL_LockSurface(src);
+    if (SDL_MUSTLOCK(dst)) SDL_LockSurface(dst);
+    const auto blendPixel = [&](int sx, int sy, int dx, int dy) {
+        if (dx < 0 || dy < 0 || dx >= dst->w || dy >= dst->h) return;
+        const auto* sp = static_cast<const Uint8*>(src->pixels) + sy * src->pitch + sx * 4;
+        const Uint8 sa = sp[3];
+        if (sa == 0) return;
+        auto* dp = static_cast<Uint8*>(dst->pixels) + dy * dst->pitch + dx * 4;
+        if (sa == 255) {
+            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = 255;
+            return;
+        }
+        const unsigned inv = 255u - sa;
+        dp[0] = Uint8(std::min<unsigned>(255, unsigned(sp[0]) + (unsigned(dp[0]) * inv + 127u) / 255u));
+        dp[1] = Uint8(std::min<unsigned>(255, unsigned(sp[1]) + (unsigned(dp[1]) * inv + 127u) / 255u));
+        dp[2] = Uint8(std::min<unsigned>(255, unsigned(sp[2]) + (unsigned(dp[2]) * inv + 127u) / 255u));
+        dp[3] = Uint8(std::min<unsigned>(255, unsigned(sa)    + (unsigned(dp[3]) * inv + 127u) / 255u));
+    };
+
+    if (deg10 == 900 || deg10 == 1800 || deg10 == 2700) {
+        for (int sy = 0; sy < src->h; ++sy) {
+            const int ly = (sy - originY) + ay;
+            for (int sx = 0; sx < src->w; ++sx) {
+                const int lx = (sx - originX) + ax;
+                int dx = anchorX, dy = anchorY;
+                if (deg10 == 900) { dx += ly; dy -= lx; }
+                else if (deg10 == 1800) { dx -= lx; dy -= ly; }
+                else { dx -= ly; dy += lx; }
+                blendPixel(sx, sy, dx, dy);
+            }
+        }
+    } else {
+        constexpr double pi = 3.14159265358979323846;
+        const double rad = -pi / 180.0 * (deg10 * 0.1);
+        const double c = std::cos(rad), s = std::sin(rad);
+        int minX = dst->w, minY = dst->h, maxX = -1, maxY = -1;
+        for (int cx : {ax - originX, src->w - originX + ax}) {
+            for (int cy : {ay - originY, src->h - originY + ay}) {
+                const int rx = anchorX + int(std::lround(cx * c - cy * s));
+                const int ry = anchorY + int(std::lround(cx * s + cy * c));
+                minX = std::min(minX, rx - 1); minY = std::min(minY, ry - 1);
+                maxX = std::max(maxX, rx + 1); maxY = std::max(maxY, ry + 1);
+            }
+        }
+        minX = std::max(0, minX); minY = std::max(0, minY);
+        maxX = std::min(dst->w - 1, maxX); maxY = std::min(dst->h - 1, maxY);
+        for (int dy = minY; dy <= maxY; ++dy) {
+            const double ry = dy - anchorY;
+            for (int dx = minX; dx <= maxX; ++dx) {
+                const double rx = dx - anchorX;
+                const int sx = int(std::lround(rx * c + ry * s)) - ax + originX;
+                const int sy = int(std::lround(-rx * s + ry * c)) - ay + originY;
+                if (sx >= 0 && sx < src->w && sy >= 0 && sy < src->h)
+                    blendPixel(sx, sy, dx, dy);
+            }
+        }
+    }
+    if (SDL_MUSTLOCK(dst)) SDL_UnlockSurface(dst);
+    if (SDL_MUSTLOCK(src)) SDL_UnlockSurface(src);
+}
+
 class Pad final : public oapi::Sketchpad {
 public:
     Pad(SURFHANDLE handle, TextureData& image) : Sketchpad(handle),
@@ -31,20 +128,22 @@ public:
     oapi::UInt32 GetTextWidth(const char* s, int n) override {
         if (!s || n == 0) return 0;
         const std::string text(s, n > 0 ? size_t(n) : std::strlen(s));
+        const auto cps = DecodeUtf8(text);
 #ifndef _WIN32
         auto& font = font_ ? *font_ : fallback_;
         if (font.proportional) {
             oapi::UInt32 total = 0;
-            for (unsigned char c : text) total += oapi::UInt32(std::max(0, font.proportional->Get(c).advance));
+            for (char32_t cp : cps) total += oapi::UInt32(std::max(0, font.proportional->Get(cp).advance));
             return total;
         }
 #endif
-        return charWidth() * oapi::UInt32(text.size());
+        return charWidth() * oapi::UInt32(cps.size());
     }
     bool Text(int x, int y, const char* s, int n) override {
         if (!s) return false;
         if (n == 0) return true;
-        std::string text(s, n > 0 ? size_t(n) : std::strlen(s));
+        const std::string text(s, n > 0 ? size_t(n) : std::strlen(s));
+        const auto cps = DecodeUtf8(text);
         auto& font = font_ ? *font_ : fallback_;
 #ifndef _WIN32
         const int h = font.proportional ? std::max(1, font.proportional->ascent) : charHeight();
@@ -53,48 +152,89 @@ public:
 #endif
         const int w = charWidth();
         const int length = int(GetTextWidth(text.data(), int(text.size())));
-        x+=ox_; y+=oy_;
-        if (horizontal_==CENTER) x-=length/2;
-        if (horizontal_==RIGHT) x-=length;
-        if (vertical_==BOTTOM) y-=h;
-        if (vertical_==BASELINE) y-=h*7/8;
-        if (backgroundMode_==BK_OPAQUE) {
-            color(background_);
-            const SDL_FRect box{float(x),float(y),float(length),float(h)};
-            SDL_RenderFillRect(renderer_.get(), &box);
-        }
+        const int deg10 = ((font.orientation % 3600) + 3600) % 3600;
         // Keep vector and text operations in call order when the software
         // renderer buffers lines. Each font owns its antialiased, sized atlas.
         SDL_FlushRenderer(renderer_.get());
+
+        auto drawRun = [&](SDL_Surface* target, SDL_Renderer* targetRen, int drawX, int drawY) -> bool {
+            if (backgroundMode_ == BK_OPAQUE) {
+                SDL_SetRenderDrawColor(targetRen, Uint8(background_), Uint8(background_ >> 8), Uint8(background_ >> 16), 255);
+                const SDL_FRect box{float(drawX), float(drawY), float(length), float(h)};
+                SDL_RenderFillRect(targetRen, &box);
+                SDL_FlushRenderer(targetRen);
+            }
 #ifndef _WIN32
-        if (font.proportional) {
-            for (unsigned char c : text) {
-                const auto& glyph = font.proportional->Get(c);
-                if (glyph.ink) {
-                    SDL_SetSurfaceColorMod(glyph.ink.get(), Uint8(text_), Uint8(text_>>8), Uint8(text_>>16));
-                    SDL_Rect dst{x + glyph.left, y + glyph.top, glyph.ink->w, glyph.ink->h};
-                    if (!SDL_BlitSurface(glyph.ink.get(), nullptr, surface_.get(), &dst)) return false;
+            if (font.proportional) {
+                for (char32_t cp : cps) {
+                    const auto& glyph = font.proportional->Get(cp);
+                    if (glyph.ink) {
+                        SDL_SetSurfaceColorMod(glyph.ink.get(), Uint8(text_), Uint8(text_>>8), Uint8(text_>>16));
+                        SDL_Rect dst{drawX + glyph.left, drawY + glyph.top, glyph.ink->w, glyph.ink->h};
+                        if (!SDL_BlitSurface(glyph.ink.get(), nullptr, target, &dst)) return false;
+                    }
+                    drawX += glyph.advance;
                 }
-                x += glyph.advance;
+                return true;
+            }
+#endif
+            if (!font.atlas) {
+                static const std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> master(
+                    SDL_LoadPNG_IO(SDL_IOFromConstMem(cockpitFontPng,sizeof(cockpitFontPng)),true),SDL_DestroySurface);
+                if (!master) return false;
+                font.atlas.reset(SDL_ScaleSurface(master.get(),16*w,6*h,SDL_SCALEMODE_LINEAR));
+                if (!font.atlas) return false;
+                SDL_SetSurfaceBlendMode(font.atlas.get(),SDL_BLENDMODE_BLEND);
+            }
+            SDL_SetSurfaceColorMod(font.atlas.get(),Uint8(text_),Uint8(text_>>8),Uint8(text_>>16));
+            for (char32_t cp : cps) {
+                if (cp >= 32 && cp <= 126) {
+                    const unsigned glyph = unsigned(cp) - 32;
+                    SDL_Rect src{int(glyph%16)*w,int(glyph/16)*h,w,h}, dst{drawX,drawY,w,h};
+                    if (!SDL_BlitSurface(font.atlas.get(),&src,target,&dst)) return false;
+                }
+#ifndef _WIN32
+                else if (font.fixedFallback) {
+                    const auto& glyph = font.fixedFallback->Get(cp);
+                    if (glyph.ink) {
+                        SDL_SetSurfaceColorMod(glyph.ink.get(), Uint8(text_), Uint8(text_>>8), Uint8(text_>>16));
+                        SDL_Rect dst{drawX + glyph.left, drawY + glyph.top, glyph.ink->w, glyph.ink->h};
+                        if (!SDL_BlitSurface(glyph.ink.get(), nullptr, target, &dst)) return false;
+                    }
+                } else
+#endif
+                {
+                    const unsigned glyph = '?' - 32;
+                    SDL_Rect src{int(glyph%16)*w,int(glyph/16)*h,w,h}, dst{drawX,drawY,w,h};
+                    if (!SDL_BlitSurface(font.atlas.get(),&src,target,&dst)) return false;
+                }
+                drawX += w;
             }
             return true;
-        }
-#endif
-        if (!font.atlas) {
-            static const std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> master(
-                SDL_LoadPNG_IO(SDL_IOFromConstMem(cockpitFontPng,sizeof(cockpitFontPng)),true),SDL_DestroySurface);
-            if (!master) return false;
-            font.atlas.reset(SDL_ScaleSurface(master.get(),16*w,6*h,SDL_SCALEMODE_LINEAR));
-            if (!font.atlas) return false;
-            SDL_SetSurfaceBlendMode(font.atlas.get(),SDL_BLENDMODE_BLEND);
-        }
-        SDL_SetSurfaceColorMod(font.atlas.get(),Uint8(text_),Uint8(text_>>8),Uint8(text_>>16));
-        for (unsigned char c : text) {
-            const unsigned glyph = c>=32 && c<=126 ? c-32 : '?'-32;
-            SDL_Rect src{int(glyph%16)*w,int(glyph/16)*h,w,h}, dst{x,y,w,h};
-            if (!SDL_BlitSurface(font.atlas.get(),&src,surface_.get(),&dst)) return false;
-            x+=w;
-        }
+        };
+
+        int ax = 0, ay = 0;
+        if (horizontal_ == CENTER) ax = -length / 2;
+        else if (horizontal_ == RIGHT) ax = -length;
+        if (vertical_ == BOTTOM) ay = -h;
+        else if (vertical_ == BASELINE) ay = -h * 7 / 8;
+
+        x += ox_; y += oy_;
+        if (deg10 == 0) return drawRun(surface_.get(), renderer_.get(), x + ax, y + ay);
+
+        const int pad = std::max(4, h / 2);
+        const int tw = std::max(1, length + 2 * pad);
+        const int th = std::max(1, h + 2 * pad);
+        std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> tmp(
+            SDL_CreateSurface(tw, th, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+        if (!tmp) return false;
+        SDL_ClearSurface(tmp.get(), 0, 0, 0, 0);
+        std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> tmpRen(
+            SDL_CreateSoftwareRenderer(tmp.get()), SDL_DestroyRenderer);
+        if (!tmpRen) return false;
+        if (!drawRun(tmp.get(), tmpRen.get(), pad, pad)) return false;
+        SDL_FlushRenderer(tmpRen.get());
+        BlitRotatedPremultiplied(tmp.get(), surface_.get(), x, y, pad, pad, ax, ay, deg10);
         return true;
     }
     void Pixel(int x,int y,oapi::UInt32 c) override { color(c); SDL_RenderPoint(renderer_.get(),float(x+ox_),float(y+oy_)); }
@@ -105,10 +245,25 @@ public:
         if (!pen_ || !pen_->style) return;
         color(pen_->color);
         const bool steep=std::abs(by-ay)>std::abs(bx-ax);
-        for(int i=0;i<pen_->width;++i) {
-            const int dx=ox_+(steep ? i-pen_->width/2 : 0), dy=oy_+(steep ? 0 : i-pen_->width/2);
-            SDL_RenderLine(renderer_.get(),float(ax+dx),float(ay+dy),float(bx+dx),float(by+dy));
+        const auto stroke = [&](float x0, float y0, float x1, float y1) {
+            for(int i=0;i<pen_->width;++i) {
+                const int dx=ox_+(steep ? i-pen_->width/2 : 0), dy=oy_+(steep ? 0 : i-pen_->width/2);
+                SDL_RenderLine(renderer_.get(),x0+dx,y0+dy,x1+dx,y1+dy);
+            }
+        };
+        if (pen_->style == 2) {
+            const float dx = float(bx - ax), dy = float(by - ay);
+            const float len = std::hypot(dx, dy);
+            if (len < 1.0f) { stroke(float(ax), float(ay), float(bx), float(by)); return; }
+            constexpr float dashLen = 4.0f, stepLen = 7.0f;
+            for (float d = 0.0f; d < len; d += stepLen) {
+                const float end = std::min(len, d + dashLen);
+                const float t0 = d / len, t1 = end / len;
+                stroke(ax + dx * t0, ay + dy * t0, ax + dx * t1, ay + dy * t1);
+            }
+            return;
         }
+        stroke(float(ax),float(ay),float(bx),float(by));
     }
     void Rectangle(int x0,int y0,int x1,int y1) override {
         if (x0 == x1 || y0 == y1) return;

@@ -10,14 +10,17 @@ namespace orbiter::vulkan {
 // The stock HUD and MFDs draw through Orbiter's Sketchpad ABI on both hosts.
 struct CockpitFont final : oapi::Font {
     int height;
+    int orientation = 0;
     std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> atlas{nullptr,SDL_DestroySurface};
 #ifndef _WIN32
     std::unique_ptr<SketchpadFont> proportional;
+    std::unique_ptr<SketchpadFont> fixedFallback;
 #endif
     CockpitFont(int h, bool prop, const char* face, FontStyle style, int angle)
-        : Font(h, prop, face, style, angle), height(std::max(1, std::abs(h))) {
+        : Font(h, prop, face, style, angle), height(std::max(1, std::abs(h))), orientation(angle) {
 #ifndef _WIN32
-        if (prop) proportional = SketchpadFont::Load(face, h, style & FONT_BOLD, style & FONT_ITALIC);
+        if (prop) proportional = SketchpadFont::Load(face, h, style & FONT_BOLD, style & FONT_ITALIC, true);
+        else fixedFallback = SketchpadFont::Load(face, h, style & FONT_BOLD, style & FONT_ITALIC, false);
 #endif
     }
 };

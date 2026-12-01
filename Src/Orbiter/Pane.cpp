@@ -98,9 +98,8 @@ Pane::Pane (oapi::CockpitClient *gclient, int width, int height, int bpp)
 	
 	i = orbiter::production::CockpitConfiguration()->CfgInstrumentPrm.bMfdPow2;
 	if (i == 2) {
-		oapi::UInt32 val;
-		gc->clbkGetRenderParam (RP_REQUIRETEXPOW2, &val);
-		mfdsize_pow2 = (val > 0);
+		oapi::UInt32 val = 0;
+		mfdsize_pow2 = gc && gc->clbkGetRenderParam (RP_REQUIRETEXPOW2, &val) && (val > 0);
 	} else mfdsize_pow2 = (i > 0);
 	mfd_hires_threshold = orbiter::production::CockpitConfiguration()->CfgInstrumentPrm.MfdHiresThreshold;
 	mfd_vc_size = orbiter::production::CockpitConfiguration()->CfgInstrumentPrm.VCMFDSize;

@@ -1284,8 +1284,34 @@ bool OrbiterScene::Present(unsigned width, unsigned height, bool vesselShadows, 
         }
     }
     auto groundUniform = MakeUniform(groundFrame, camera, SunPosition(), view.horizontal, view.vertical);
-    groundUniform.lighting[0] = 1.0f;
-    groundUniform.lighting[1] = std::max(globalAmbient, 0.45f);
+    double groundSunVis = 1.0;
+    float groundAmbient = globalAmbient;
+    if (activeBody_ && activeRadius_ > 0.0) {
+        VECTOR3 planetPos;
+        oapiGetGlobalPos(activeBody_, &planetPos);
+        const auto radial = Subtract(groundFrame.origin, planetPos);
+        const auto toSun = Subtract(SunPosition(), groundFrame.origin);
+        const double dist = std::sqrt(Dot(radial, radial));
+        const double sunDist = std::sqrt(Dot(toSun, toSun));
+        const auto star = oapiGetGbodyByIndex(0);
+        const double starRadius = star ? oapiGetSize(star) : 6.96e8;
+        if (dist > 0.0 && sunDist > 0.0) {
+            const double elev = Dot(radial, toSun) / (dist * sunDist);
+            const double solarAngle = std::asin(std::min(1.0, starRadius / sunDist));
+            if (sunDist >= dist - activeRadius_)
+                groundSunVis = SolarVisibility(activeRadius_, dist, solarAngle, elev);
+            if (view.atmosphere) {
+                if (const auto* atm = oapiGetPlanetAtmConstants(activeBody_)) {
+                    const float density = float(std::log1p(std::max(0.0, atm->rho0)));
+                    const float amb0 = std::min(0.7f, density * 0.4f);
+                    const float twilight = amb0 * std::clamp((float(elev) + 0.242f) / 0.342f, 0.0f, 1.0f) - 0.05f;
+                    groundAmbient = std::max(globalAmbient, twilight);
+                }
+            }
+        }
+    }
+    groundUniform.lighting[0] = float(groundSunVis);
+    groundUniform.lighting[1] = groundAmbient;
     groundUniform.lighting[2] = globalAmbient;
     groundUniform.lighting[3] = 0.0f;
     const bool presented = scene_.Present(draws_, groundUniform, view, distant_, samplePath, celestial);

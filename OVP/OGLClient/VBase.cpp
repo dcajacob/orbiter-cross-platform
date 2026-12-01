@@ -266,10 +266,12 @@ bool vBase::RenderSurface ()
 	// render generic objects under shadows
 	if (nstructure_bs) {
 		Renderer::PushBool(Renderer::DEPTH_TEST, true);
-		Renderer::PushDepthMask(true);
+		Renderer::PushDepthMask(false);
+		g_client->mRenderContext.depthPull = 0.03f;
 		for (i = 0; i < nstructure_bs; i++) {
 			structure_bs[i]->Render (scn->GetCamera(), mWorld);
 		}
+		g_client->mRenderContext.depthPull = 0.0f;
 		Renderer::PopDepthMask();
 		Renderer::PopBool();
 	}

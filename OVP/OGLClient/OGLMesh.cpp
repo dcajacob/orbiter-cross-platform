@@ -592,6 +592,7 @@ void OGLMesh::Render (OGLCamera *c, glm::fmat4 &model)
 	auto vp = c->GetViewProjectionMatrix();
 	meshShader->SetMat4("u_ViewProjection", *vp);
 	meshShader->SetMat4("u_Model", model);
+	meshShader->SetFloat("u_DepthPull", g_client->mRenderContext.depthPull);
 //	meshShader->SetVec3("u_SunDir", sundir);
 
 	if (bModulateMatAlpha) {

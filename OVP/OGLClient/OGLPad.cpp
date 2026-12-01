@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "OGLClient.h"
 #include "Scene.h"
 #include "OGLCamera.h"
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -262,7 +263,7 @@ oapi::UInt32 OGLPad::GetCharSize ()
 		float bounds[4];
 		nvgTextBounds(s_nvg, 0, 0, "x", nullptr, bounds);
 		//height = bounds[3];
-		return ((uint32_t)(height) + ((uint32_t)(acw)<<16));
+		return ((uint32_t)(height) + ((uint32_t)(std::ceil(acw))<<16));
 //		return ((uint32_t)(bounds[3]-bounds[1]) + ((uint32_t)(bounds[2]-bounds[0])<<16));
 	} else {
 		return (10<<16) + 7;
