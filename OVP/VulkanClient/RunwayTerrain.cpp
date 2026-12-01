@@ -23,7 +23,7 @@
 namespace orbiter::vulkan {
 
 struct TileTextureCache {
-    static constexpr std::size_t capacity = 16;
+    static constexpr std::size_t capacity = 32;
     std::deque<std::pair<TileKey, TextureData>> entries;
 
     const TextureData* Find(const TileKey& key) const
@@ -158,6 +158,7 @@ TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, c
         const auto label = filename.string() + " [" + std::to_string(sourceKey.level) + "/" +
             std::to_string(sourceKey.row) + "/" + std::to_string(sourceKey.column) + "]";
         auto image = DecodeDds(std::vector<std::uint8_t>(raw, raw + size), label);
+        GenerateTerrainMipChain(image);
         if (cache) cache->Put(sourceKey, image);
         return {std::move(image), u, v, scale};
     }
@@ -171,28 +172,36 @@ TileTexture LoadTile(ZTreeMgr& archive, const std::filesystem::path& filename, c
 class RunwayTerrain::Loader {
 public:
     Loader(std::filesystem::path filename, std::filesystem::path imagery)
-        : thread_([this, filename = std::move(filename), imagery = std::move(imagery)] {
-            try {
-                auto archive = ZTreeMgr::OpenArchiveFile(filename, ZTreeMgr::LAYER_SURF);
-                TileTextureCache cache;
-                std::unique_lock lock(mutex_);
-                while (true) {
-                    wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
-                    if (stopping_) return;
-                    Job job = std::move(jobs_.front());
-                    jobs_.pop_front();
-                    active_ = job.key;
-                    lock.unlock();
-                    Prepared result = BuildTile(std::move(job), *archive, filename, imagery, &cache);
-                    lock.lock();
-                    if (wanted_.count(result.key)) ready_.push_back(std::move(result));
-                    active_.reset();
+    {
+        const unsigned workerCount = std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 2u, 4u);
+        threads_.reserve(workerCount);
+        for (unsigned i = 0; i < workerCount; ++i) {
+            threads_.emplace_back([this, filename, imagery] {
+                try {
+                    auto archive = ZTreeMgr::OpenArchiveFile(filename, ZTreeMgr::LAYER_SURF);
+                    TileTextureCache cache;
+                    std::unique_lock lock(mutex_);
+                    while (true) {
+                        wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+                        if (stopping_) return;
+                        Job job = std::move(jobs_.front());
+                        jobs_.pop_front();
+                        active_.insert(job.key);
+                        lock.unlock();
+                        Prepared result = BuildTile(std::move(job), *archive, filename, imagery, &cache);
+                        lock.lock();
+                        active_.erase(result.key);
+                        if (wanted_.count(result.key)) ready_.push_back(std::move(result));
+                        readyWake_.notify_all();
+                    }
+                } catch (...) {
+                    std::lock_guard lock(mutex_);
+                    error_ = std::current_exception();
+                    readyWake_.notify_all();
                 }
-            } catch (...) {
-                std::lock_guard lock(mutex_);
-                error_ = std::current_exception();
-            }
-        }) {}
+            });
+        }
+    }
 
     ~Loader()
     {
@@ -200,8 +209,9 @@ public:
             std::lock_guard lock(mutex_);
             stopping_ = true;
         }
-        wake_.notify_one();
-        thread_.join();
+        wake_.notify_all();
+        readyWake_.notify_all();
+        for (auto& thread : threads_) thread.join();
     }
 
     std::set<TileKey> Retarget(const std::set<TileKey>& wanted)
@@ -215,16 +225,16 @@ public:
         };
         jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), obsolete), jobs_.end());
         ready_.erase(std::remove_if(ready_.begin(), ready_.end(), obsolete), ready_.end());
-        if (active_) retained.insert(*active_);
+        for (const auto& key : active_) retained.insert(key);
         wanted_ = wanted;
         return retained;
     }
 
-    bool HasRoom()
+    bool HasRoom(size_t limit = 24)
     {
         std::lock_guard lock(mutex_);
         if (error_) std::rethrow_exception(error_);
-        return jobs_.size() + ready_.size() + active_.has_value() < 12;
+        return jobs_.size() + ready_.size() + active_.size() < limit;
     }
 
     void Submit(Job job)
@@ -246,16 +256,30 @@ public:
         return tile;
     }
 
+    std::optional<Prepared> TakeBlocking()
+    {
+        std::unique_lock lock(mutex_);
+        readyWake_.wait(lock, [this] {
+            return error_ || !ready_.empty() || (jobs_.empty() && active_.empty());
+        });
+        if (error_) std::rethrow_exception(error_);
+        if (ready_.empty()) return {};
+        Prepared tile = std::move(ready_.front());
+        ready_.pop_front();
+        return tile;
+    }
+
 private:
     std::mutex mutex_;
     std::condition_variable wake_;
+    std::condition_variable readyWake_;
     std::deque<Job> jobs_;
     std::deque<Prepared> ready_;
-    std::optional<TileKey> active_;
+    std::set<TileKey> active_;
     std::set<TileKey> wanted_;
     std::exception_ptr error_;
     bool stopping_ = false;
-    std::thread thread_;
+    std::vector<std::thread> threads_;
 };
 
 RunwayTerrain::RunwayTerrain() = default;
@@ -277,7 +301,7 @@ void RunwayTerrain::Open(OBJHANDLE body, const std::string& name, const std::fil
     }
     archive_ = ZTreeMgr::OpenArchiveFile(filename_, ZTreeMgr::LAYER_SURF);
     loader_ = std::make_unique<Loader>(filename_, imagery_);
-    elevationCache_ = InitTileCache(48);
+    elevationCache_ = InitTileCache(128);
     Reanchor(origin);
     const auto* maxLevPtr = static_cast<const oapi::UInt32*>(oapiGetObjectParam(body_, OBJPRM_PLANET_SURFACEMAXLEVEL));
     maxLevel_ = maxLevPtr ? std::clamp(int(*maxLevPtr), rootLevel, detailLevel) : detailLevel;
@@ -323,18 +347,45 @@ void RunwayTerrain::Close()
     pending_.clear();
     requested_ = {0, 0, 0};
     selectedAltitude_ = -1;
+    selectedFocal_ = 0;
+    hasLastEye_ = false;
+    lastEye_ = {0, 0, 0};
+    wantedForward_ = {0, 0, 0};
     prioritizedForward_ = {0, 0, 0};
     priorityImageryRemaining_ = 0;
+    priorityInViewRemaining_ = 0;
+    frameCounter_ = 0;
     if (elevationCache_) ReleaseTileCache(elevationCache_);
     elevationCache_ = nullptr;
     body_ = nullptr;
 }
 
-void RunwayTerrain::RetainTiles(Scene& scene)
+void RunwayTerrain::RetainTiles(Scene& scene, bool dropGrace)
 {
-    scene.SelectTiles(body_, visible_, wanted_);
+    for (const auto& key : visible_) {
+        if (auto it = tiles_.find(key); it != tiles_.end()) it->second.lastUsedFrame = frameCounter_;
+    }
+    for (const auto& key : wanted_) {
+        if (auto it = tiles_.find(key); it != tiles_.end()) it->second.lastUsedFrame = frameCounter_;
+    }
+    std::set<TileKey> keep = wanted_;
+    if (!dropGrace) {
+        std::vector<std::pair<std::uint64_t, TileKey>> grace;
+        for (const auto& [key, tile] : tiles_) {
+            if (!visible_.count(key) && !wanted_.count(key))
+                grace.emplace_back(tile.lastUsedFrame, key);
+        }
+        constexpr std::size_t maxGraceTiles = 256;
+        if (grace.size() > maxGraceTiles) {
+            std::partial_sort(grace.begin(), grace.begin() + maxGraceTiles, grace.end(),
+                [](const auto& a, const auto& b) { return a.first > b.first; });
+            grace.resize(maxGraceTiles);
+        }
+        for (const auto& entry : grace) keep.insert(entry.second);
+    }
+    scene.SelectTiles(body_, visible_, keep);
     for (auto it = tiles_.begin(); it != tiles_.end();) {
-        if (visible_.count(it->first) || wanted_.count(it->first)) ++it;
+        if (visible_.count(it->first) || keep.count(it->first)) ++it;
         else it = tiles_.erase(it);
     }
 }
@@ -389,10 +440,15 @@ void RunwayTerrain::PrioritizePending(const BodyView& view, double longitude, do
         const auto& meta = parents.at(parent);
         return meta.inView && meta.hasNewImagery;
     }));
+    priorityInViewRemaining_ = size_t(std::count_if(pending_.begin(), pending_.end(), [&](const TileKey& key) {
+        const TileKey parent{key.level - 1, key.row / 2, key.column / 2};
+        return parents.at(parent).inView;
+    }));
 }
 
 TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene& scene)
 {
+    ++frameCounter_;
     const auto& eye = view.camera.origin;
     const double longitude = std::atan2(eye.z, eye.x);
     const double latitude = std::atan2(eye.y, std::hypot(eye.x, eye.z));
@@ -404,15 +460,20 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
     const double horizonCosine = std::cos(horizon);
     // Quantize motion only for selection. Rendering always uses the exact eye.
     const int tracking = std::clamp(int(std::ceil(std::log2(radius_ * pi * focal /
-        (std::max(100.0, altitude) * 510.0)))) + rootLevel + 3, rootLevel, maxLevel_);
+        (std::max(100.0, altitude) * 510.0)))) + rootLevel + 1, rootLevel, maxLevel_);
     const auto center = At(tracking, longitude, latitude);
+    const VECTOR3 eyeDelta = hasLastEye_ ? Subtract(eye, lastEye_) : VECTOR3{0, 0, 0};
+    const bool hardCut = !hasLastEye_ ||
+        (Dot(eyeDelta, eyeDelta) > 35000.0 * 35000.0 && oapiGetTimeAcceleration() <= 1.01);
     TerrainUpdate result;
-    result.recentered = !(center == requested_) || selectedAltitude_ < 0 ||
+    result.recentered = hardCut || !(center == requested_) || selectedAltitude_ < 0 ||
         std::abs(altitude - selectedAltitude_) > 0.1 * std::max(20.0, selectedAltitude_) ||
-        std::abs(focal - selectedFocal_) > 0.05 * selectedFocal_;
+        std::abs(focal - selectedFocal_) > 0.05 * selectedFocal_ ||
+        Dot(view.camera.axes[2], wantedForward_) < 0.85;
     const auto publish = [&](Prepared tile) {
         scene.StageTile(body_, tile.key, tile.mesh);
         result.imagery += tile.tile.regionalImagery;
+        tile.tile.lastUsedFrame = frameCounter_;
         tiles_.emplace(tile.key, std::move(tile.tile));
         ++result.staged;
     };
@@ -424,7 +485,12 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
         std::priority_queue<std::pair<double, TileKey>> candidates;
         const auto consider = [&](const TileKey& key) {
             wanted_.insert(key);
-            const double pixels = ProjectedSize(key, longitude, latitude, altitude, radius_, focal, horizonCosine, maxLevel_);
+            double pixels = ProjectedSize(key, longitude, latitude, altitude, radius_, focal, horizonCosine, maxLevel_);
+            if (key.level >= 9) {
+                double alignment = 1.0;
+                const bool inView = TileInView(key, view, radius_, maxElevation_, &alignment);
+                if (!inView && alignment < -0.15) pixels *= 0.55;
+            }
             if (pixels > 510.0) candidates.emplace(pixels, key);
         };
         for (const auto& key : roots_) consider(key);
@@ -433,11 +499,13 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
             candidates.pop();
             for (const auto& child : Children(parent)) consider(child);
         }
-        RetainTiles(scene);
+        if (hardCut) visible_.clear();
+        wantedForward_ = view.camera.axes[2];
+        RetainTiles(scene, hardCut);
         selectedAltitude_ = altitude;
         selectedFocal_ = focal;
         const auto retained = loader_->Retarget(wanted_);
-        if (sampling_ && !wanted_.count(sampling_->key)) sampling_.reset();
+        if (hardCut || (sampling_ && !wanted_.count(sampling_->key))) sampling_.reset();
 
         for (const auto& key : roots_) {
             if (!tiles_.count(key)) publish(BuildTile(StartTile(key), *archive_, filename_, imagery_));
@@ -449,26 +517,68 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
         }
         PrioritizePending(view, longitude, latitude, altitude, focal, horizonCosine);
         requested_ = center;
+
+        if (hardCut && priorityInViewRemaining_ > 0 && !pending_.empty()) {
+            size_t prewarmTarget = std::min<size_t>(priorityInViewRemaining_, 768);
+            prewarmTarget = std::min(prewarmTarget, pending_.size());
+            const auto parentOf = [](const TileKey& key) {
+                return TileKey{key.level - 1, key.row / 2, key.column / 2};
+            };
+            while (prewarmTarget > 0 && prewarmTarget < pending_.size() &&
+                parentOf(pending_[prewarmTarget]) == parentOf(pending_[prewarmTarget - 1])) {
+                ++prewarmTarget;
+            }
+            size_t submitted = 0;
+            std::set<TileKey> prewarmKeys;
+            while (submitted < prewarmTarget || !prewarmKeys.empty()) {
+                while (submitted < prewarmTarget && loader_->HasRoom(48)) {
+                    const TileKey key = pending_.front();
+                    pending_.pop_front();
+                    if (priorityImageryRemaining_ > 0) --priorityImageryRemaining_;
+                    if (priorityInViewRemaining_ > 0) --priorityInViewRemaining_;
+                    Job job = StartTile(key);
+                    const auto stride = size_t(job.tile.divisions + 1);
+                    while (job.elevations.size() < stride * stride) SampleRow(job);
+                    prewarmKeys.insert(key);
+                    loader_->Submit(std::move(job));
+                    ++submitted;
+                }
+                while (auto prepared = loader_->Take()) {
+                    const TileKey doneKey = prepared->key;
+                    publish(std::move(*prepared));
+                    prewarmKeys.erase(doneKey);
+                }
+                if (!prewarmKeys.empty() && (submitted >= prewarmTarget || !loader_->HasRoom(48))) {
+                    auto prepared = loader_->TakeBlocking();
+                    if (!prepared) break;
+                    const TileKey doneKey = prepared->key;
+                    publish(std::move(*prepared));
+                    prewarmKeys.erase(doneKey);
+                }
+            }
+        }
     } else if (!pending_.empty() && Dot(view.camera.axes[2], prioritizedForward_) < 0.965) {
         PrioritizePending(view, longitude, latitude, altitude, focal, horizonCosine);
     }
 
     using Clock = std::chrono::steady_clock;
     const auto publishDeadline = Clock::now() + std::chrono::milliseconds(2);
-    while (result.staged < 12 && (result.staged == 0 || Clock::now() < publishDeadline)) {
+    while (result.staged < 16 && (result.staged == 0 || Clock::now() < publishDeadline)) {
         auto prepared = loader_->Take();
         if (!prepared) break;
         publish(std::move(*prepared));
     }
     // The engine elevation service shares archive cursors and plugin filters
     // with the simulation. Sample one raster row at a time within the budget.
-    const auto sampleDeadline = Clock::now() + std::chrono::milliseconds(priorityImageryRemaining_ > 0 ? 4 : 2);
+    const auto sampleDeadline = Clock::now() + std::chrono::milliseconds(
+        priorityImageryRemaining_ > 0 || priorityInViewRemaining_ > 0 ? 4 : 2);
     while (Clock::now() < sampleDeadline && (sampling_ || !pending_.empty())) {
         if (!sampling_) {
             if (!loader_->HasRoom()) break;
             sampling_ = StartTile(pending_.front());
             pending_.pop_front();
             if (priorityImageryRemaining_ > 0) --priorityImageryRemaining_;
+            if (priorityInViewRemaining_ > 0) --priorityInViewRemaining_;
         }
         SampleRow(*sampling_);
         const auto stride = size_t(sampling_->tile.divisions + 1);
@@ -496,6 +606,8 @@ TerrainUpdate RunwayTerrain::Update(const BodyView& view, unsigned height, Scene
                 << " waiting";
         SceneLog(message.str());
     }
+    lastEye_ = eye;
+    hasLastEye_ = true;
     return result;
 }
 
@@ -510,7 +622,7 @@ RunwayTerrain::Job RunwayTerrain::StartTile(const TileKey& key) const
     tile.origin = Scale(Radial(west + angle * 0.5, north - angle * 0.5), radius_);
     tile.divisions = key.level <= 6 || key.level == maxLevel_ ? 64 : 16;
     const auto stride = tile.divisions + 1;
-    if (key.level <= 8) job.elevations.assign(stride * stride, 0.0);
+    if (key.level <= 6) job.elevations.assign(stride * stride, 0.0);
     else job.elevations.reserve(stride * stride);
     return job;
 }
@@ -520,10 +632,16 @@ void RunwayTerrain::SampleRow(Job& job)
     const auto steps = job.tile.divisions;
     const int row = int(job.elevations.size()) / (steps + 1);
     if (row > steps) return;
-    const double lat = job.north - double(row) / steps * job.angle;
+    const double eps = std::min(1e-11, job.angle * 1e-6);
+    double lat = job.north - double(row) / steps * job.angle;
+    if (row == 0) lat -= eps;
+    else if (row == steps) lat += eps;
     const int level = job.key.level == job.maxLevel ? 0 : job.key.level + 3;
     for (int column = 0; column <= steps; ++column) {
-        const double lng = std::remainder(job.west + double(column) / steps * job.angle, 2 * pi);
+        double lng = job.west + double(column) / steps * job.angle;
+        if (column == 0) lng += eps;
+        else if (column == steps) lng -= eps;
+        lng = std::remainder(lng, 2 * pi);
         job.elevations.push_back(oapiSurfaceElevationEx(body_, lng, lat, level, elevationCache_));
     }
 }
@@ -539,7 +657,9 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
         const auto override = imagery / std::to_string(key.level) / std::to_string(key.row)
             / (std::to_string(key.column) + ".dds");
         if (std::filesystem::is_regular_file(override)) {
-            texture = {ReadDds(override), 0, 0, 1};
+            auto image = ReadDds(override);
+            GenerateTerrainMipChain(image);
+            texture = {std::move(image), 0, 0, 1};
             tile.regionalImagery = true;
         }
     }
@@ -568,7 +688,7 @@ RunwayTerrain::Prepared RunwayTerrain::BuildTile(Job job, ZTreeMgr& archive,
                 {texture.u + texture.scale * float(u), texture.v + texture.scale * float(v)}});
         }
     }
-    if (key.level >= 9) {
+    if (key.level >= 7) {
         const auto at = [&](int r, int c) -> VECTOR3 {
             const auto& p = mesh.vertices[std::size_t(r) * stride + c].position;
             return {p[0], p[1], p[2]};

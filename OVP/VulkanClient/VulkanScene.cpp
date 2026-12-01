@@ -122,7 +122,10 @@ void Scene::Open(SDL_Window* window, bool trace, int requestedSamples)
     vesselSampler_ = SDL_CreateGPUSampler(device_, &vesselSampler);
     Require(vesselSampler_ != nullptr, "Create Vulkan vessel sampler");
     sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    terrainSampler_ = SDL_CreateGPUSampler(device_, &sampler);
+    auto terrainSampler = sampler;
+    terrainSampler.enable_anisotropy = true;
+    terrainSampler.max_anisotropy = 8.0f;
+    terrainSampler_ = SDL_CreateGPUSampler(device_, &terrainSampler);
     Require(terrainSampler_ != nullptr, "Create Vulkan terrain sampler");
 
     for (auto format : {SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT}) {

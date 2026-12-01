@@ -49,6 +49,7 @@ private:
         std::vector<std::array<float, 3>> points;
         int divisions = 0;
         bool regionalImagery = false;
+        std::uint64_t lastUsedFrame = 0;
 
         double Height(double lng, double lat, const SceneFrame& ground) const;
     };
@@ -73,7 +74,7 @@ private:
     void PrioritizePending(const BodyView& view, double longitude, double latitude, double altitude,
         double focal, double horizonCosine);
     void CollectVisible(const TileKey&, std::set<TileKey>&) const;
-    void RetainTiles(Scene&);
+    void RetainTiles(Scene&, bool dropGrace = false);
     const Tile* FindTile(double lng, double lat) const;
     std::string bodyName_;
     OBJHANDLE body_ = nullptr;
@@ -89,8 +90,13 @@ private:
     std::set<TileKey> visible_, wanted_;
     const std::array<TileKey, 2> roots_{{{4, 0, 0}, {4, 0, 1}}};
     double selectedAltitude_ = -1, selectedFocal_ = 0;
+    bool hasLastEye_ = false;
+    VECTOR3 lastEye_{0, 0, 0};
+    VECTOR3 wantedForward_{0, 0, 0};
     VECTOR3 prioritizedForward_{0, 0, 0};
     size_t priorityImageryRemaining_ = 0;
+    size_t priorityInViewRemaining_ = 0;
+    std::uint64_t frameCounter_ = 0;
     std::deque<TileKey> pending_;
     std::optional<Job> sampling_;
     std::unique_ptr<Loader> loader_;

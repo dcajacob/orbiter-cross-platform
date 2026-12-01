@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -46,6 +47,7 @@ unsigned MipCount(unsigned width, unsigned height);
 unsigned LevelSize(const TextureData&, unsigned width, unsigned height);
 TextureData ReadDds(const std::filesystem::path& path);
 TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesystem::path& label);
+void GenerateTerrainMipChain(TextureData& image);
 
 struct SceneUniform {
     float projection[16];
@@ -211,12 +213,14 @@ private:
     struct Device;
     std::unique_ptr<Device> d3d_;
 #else
+    struct CloudDetailLoader;
     struct CloudMaps {
         SDL_GPUTexture* global = nullptr;
         std::filesystem::path path;
         int level = 0;
         SDL_GPUTexture* detail = nullptr;
         int north = -1, west = -1;
+        std::shared_ptr<CloudDetailLoader> loader;
     };
     std::map<OBJHANDLE, CloudMaps> cloudMaps_;
     SDL_GPUTexture* emptyCloud_ = nullptr;

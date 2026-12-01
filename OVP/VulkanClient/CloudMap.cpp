@@ -3,8 +3,13 @@
 #include "ZTreeMgr.h"
 
 #include <algorithm>
+#include <condition_variable>
+#include <exception>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <thread>
 
 namespace orbiter::vulkan {
 
@@ -69,6 +74,83 @@ TextureData ReadCloudMap(const std::filesystem::path& file, int maxLevel)
     return {};
 }
 
+struct Scene::CloudDetailLoader {
+    CloudDetailLoader(std::filesystem::path path, int level)
+        : path_(std::move(path)), level_(level)
+        , thread_([this] {
+            try {
+                auto archive = ZTreeMgr::OpenArchiveFile(path_, ZTreeMgr::LAYER_CLOUD);
+                std::unique_lock lock(mutex_);
+                while (true) {
+                    wake_.wait(lock, [this] { return stopping_ || hasRequest_; });
+                    if (stopping_) return;
+                    const int north = reqNorth_;
+                    const int west = reqWest_;
+                    hasRequest_ = false;
+                    lock.unlock();
+                    auto tile = ReadRegion(*archive, path_, level_, north, west, 12, 12);
+                    lock.lock();
+                    ready_ = Result{north, west, std::move(tile)};
+                }
+            } catch (...) {
+                std::lock_guard lock(mutex_);
+                error_ = std::current_exception();
+            }
+        }) {}
+
+    ~CloudDetailLoader()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_one();
+        thread_.join();
+    }
+
+    void Request(int north, int west)
+    {
+        {
+            std::lock_guard lock(mutex_);
+            if (hasLastRequest_ && north == lastNorth_ && west == lastWest_) return;
+            hasLastRequest_ = true;
+            reqNorth_ = lastNorth_ = north;
+            reqWest_ = lastWest_ = west;
+            hasRequest_ = true;
+        }
+        wake_.notify_one();
+    }
+
+    struct Result {
+        int north = -1, west = -1;
+        TextureData tile;
+    };
+
+    std::optional<Result> Take()
+    {
+        std::lock_guard lock(mutex_);
+        if (error_) std::rethrow_exception(error_);
+        if (!ready_) return {};
+        auto result = std::move(*ready_);
+        ready_.reset();
+        return result;
+    }
+
+private:
+    std::filesystem::path path_;
+    int level_ = 0;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    bool stopping_ = false;
+    bool hasRequest_ = false;
+    bool hasLastRequest_ = false;
+    int reqNorth_ = -1, reqWest_ = -1;
+    int lastNorth_ = -1, lastWest_ = -1;
+    std::optional<Result> ready_;
+    std::exception_ptr error_;
+    std::thread thread_;
+};
+
 void Scene::UpdateCloudDetail(BodyView& view)
 {
     const auto found = cloudMaps_.find(view.body);
@@ -86,17 +168,23 @@ void Scene::UpdateCloudDetail(BodyView& view)
     const int row = std::min(rows-1, int((0.5-latitude/pi)*rows));
     const int west = (columns+(col/step)*step+(step-span)/2) % columns;
     const int north = std::clamp((row/step)*step+(step-span)/2, 0, rows-span);
-    if (west != layer.west || north != layer.north) {
-        const auto archive = ZTreeMgr::OpenArchiveFile(layer.path, ZTreeMgr::LAYER_CLOUD);
-        auto tile = ReadRegion(*archive, layer.path, layer.level, north, west, span, span);
-        auto* detail = tile.width ? UploadTexture(tile, true) : nullptr;
+    if (!layer.loader) layer.loader = std::make_shared<CloudDetailLoader>(layer.path, layer.level);
+    if (auto done = layer.loader->Take()) {
+        auto* detail = done->tile.width ? UploadTexture(done->tile, true) : nullptr;
         if (layer.detail) SDL_ReleaseGPUTexture(device_, layer.detail);
         layer.detail = detail;
-        layer.west = west;
-        layer.north = north;
+        layer.west = done->west;
+        layer.north = done->north;
     }
-    if (layer.detail)
-        view.cloudWindow = {float(west)/columns, float(north)/rows, float(columns)/span, float(rows)/span};
+    if (west != layer.west || north != layer.north)
+        layer.loader->Request(north, west);
+    const int relCol = (col - layer.west + columns) % columns;
+    const bool inWindow = layer.detail && layer.west >= 0 && layer.north >= 0
+        && relCol < span && row >= layer.north && row < layer.north + span;
+    if (inWindow)
+        view.cloudWindow = {float(layer.west)/columns, float(layer.north)/rows, float(columns)/span, float(rows)/span};
+    else
+        view.cloudWindow = {};
 }
 
 } // namespace orbiter::vulkan
