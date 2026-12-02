@@ -121,6 +121,15 @@ float cmax(float3 v) { return max(v.x, max(v.y,v.z)); }
 float4 VesselPS(float4 sc : VPOS, FASTData frg) : COLOR
 {
     if (meshFlags.w < -0.5) return gMtrl.diffuse;
+    if (meshFlags.w > 2.5) {
+        float4 texel = tex2D(WrapS, frg.tex0.xy);
+        float alpha = texel.a * gMtrl.diffuse.a;
+        if (alpha < 0.01) clip(-1);
+        float3 n = normalize(frg.nrmW);
+        float3 raw = texel.rgb * gMtrl.diffuse.rgb * (gSun.Ambient + saturate(-dot(gSun.Dir, n)) * saturate(gSun.Color));
+        float luma = dot(raw, float3(0.2126, 0.7152, 0.0722));
+        return float4(1.3 * raw / (1.0 + luma), alpha);
+    }
     if (gFullyLit) return FAST_PS(sc,frg);
     float4 result;
     PBRData p = (PBRData)0;

@@ -213,7 +213,9 @@ struct Scene::Device {
     explicit Device(SDL_Window* target) : window(target)
     {
         // DXVK uses this setting to interpret HWND as an SDL3 window pointer.
-        Require(SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL3", 1) == 0, "Select DXVK SDL3 window system");
+        const char* wsi = SDL_getenv_unsafe("DXVK_WSI_DRIVER");
+        if (!wsi || std::strcmp(wsi, "SDL3") != 0)
+            Require(SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL3", 1) == 0, "Select DXVK SDL3 window system");
         api.reset(CreateOrbitalD3D());
         if (!api) throw std::runtime_error("DXVK Native could not create IDirect3D9");
         presentation.Windowed = TRUE;
@@ -314,6 +316,11 @@ struct Scene::Device {
 
     Com<IDirect3DTexture9> Texture(const TextureData& image)
     {
+        if (image.blockBytes && ((image.width & 3) || (image.height & 3))) {
+            TextureData decoded = image;
+            MakeTextureWritable(decoded);
+            return Texture(image.levels > 1 ? MakeMeshMipChain(decoded) : decoded);
+        }
         IDirect3DTexture9* raw = nullptr;
         Check(gpu->CreateTexture(image.width, image.height, image.levels, 0, Format(image), D3DPOOL_MANAGED,
             &raw, nullptr), "Allocate D3D9 texture");
@@ -372,11 +379,18 @@ struct Scene::Device {
     {
         auto mesh = Geometry(source.vertices, source.indices);
         for (const auto* image : source.textures) {
-            if (image && vesselTexture && (meshMipPolicy == 2 || (meshMipPolicy == 1 && image->levels == 1)) &&
-                image->levels < MipCount(image->width, image->height))
-                mesh.textures.push_back(Texture(MakeMeshMipChain(*image)));
+            TextureData decoded;
+            const TextureData* src = image;
+            if (src && src->blockBytes && ((src->width & 3) || (src->height & 3))) {
+                decoded = *src;
+                MakeTextureWritable(decoded);
+                src = &decoded;
+            }
+            if (src && vesselTexture && (meshMipPolicy == 2 || (meshMipPolicy == 1 && src->levels == 1)) &&
+                src->levels < MipCount(src->width, src->height))
+                mesh.textures.push_back(Texture(MakeMeshMipChain(*src)));
             else
-                mesh.textures.push_back(image ? Texture(*image) : nullptr);
+                mesh.textures.push_back(src ? Texture(*src) : nullptr);
             if (vesselTexture) {
                 const char* xps = SDL_getenv("ORBITER_D3D9_XPS15_DIFFUSE");
                 const bool xps15 = xps && std::strcmp(xps, "1") == 0;
@@ -545,7 +559,8 @@ struct Scene::Device {
     {
         // D3D9Mesh user flags control FAST_PS material lighting and both alpha tests.
         const Color flags{float(bool(group.userFlags & 0x04)), float(bool(group.userFlags & 0x10)),
-            float(bool(group.userFlags & 0x20)), group.material.ambient[3] == 2.f ? -1.f : group.pbr ? (group.convertReflectivity ? 2.f : 1.f) : 0.f};
+            float(bool(group.userFlags & 0x20)),
+            group.material.ambient[3] > 5.5f ? 3.f : group.material.ambient[3] == 2.f ? -1.f : group.pbr ? (group.convertReflectivity ? 2.f : 1.f) : 0.f};
         gpu->SetPixelShaderConstantF(27, flags.data(), 1);
         auto* texture = mesh.textures.at(group.textureIndex).get();
         gpu->SetTexture(0, texture ? texture : whiteTexture.get());

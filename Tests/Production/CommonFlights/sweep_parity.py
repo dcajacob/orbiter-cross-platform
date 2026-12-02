@@ -16,11 +16,12 @@ LANES = ("opengl", "vulkan", "d3d9")
 PAIRS = (("opengl", "vulkan"), ("opengl", "d3d9"), ("vulkan", "d3d9"))
 DEFAULT_GATE = (45.0, 30.0, 0.75)
 SCENE_GATES = {
-    "ksc_night_base": (45.0, 15.0, 0.75),
+    "ksc_night_base": (18.0, 8.0, 0.85),
+    "saturn": (20.0, 6.0, 0.94),
     "mars": (22.0, 8.0, 0.85),
-    "venus": (50.0, 20.0, 0.80),
+    "venus": (42.0, 14.0, 0.82),
     "mercury_solar": (15.0, 2.5, None),
-    "city_lights_night": (45.0, 30.0, 0.55),
+    "city_lights_night": (40.0, 12.0, 0.58),
 }
 
 

@@ -108,7 +108,7 @@ public:
         remainder=std::fmod(credit,1.0);
         for (unsigned i=0;i<count && puffs.size()<3000;++i) {
             const double age=(double(i)+remainder)/rate;
-            const double life=spec.lifetime*(.5+1.5*random());
+            const double life=std::min(4.0*spec.lifetime,-spec.lifetime*std::log(std::max(1e-6,1.0-random())));
             if (age>=life) continue;
             const auto noise=[&]{return random()-.5;};
             const VECTOR3 spread=_V(noise(),noise(),noise())*(spec.srcspread*(reentry ? speed : spec.v0));
@@ -129,7 +129,7 @@ public:
             const auto c=tmul(camera,p.world-eye);
             if (c.z+size<=.1) continue;
             const double u=(p.tile&1)*.5, v=((p.tile>>1)&1)*.5;
-            const float alpha=float(p.alpha*unit(1-p.age/p.lifetime));
+            const float alpha=float(std::max(0.1,p.alpha*(1.0-p.age*(0.5/spec.lifetime))));
             sprites.push_back({c,_V(size,0,0),_V(0,size,0),u,v,u+.5,v+.5,
                 spec.tex?spec.tex:fallback,alpha,1.f,reentry?.6f:1.f,!diffuse,bool(p.tile&4)});
             if (reentry) ++frame.reentry; else if (diffuse) ++frame.smoke; else ++frame.glow;

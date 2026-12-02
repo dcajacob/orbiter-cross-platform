@@ -212,13 +212,14 @@ bool vPlanet::Update ()
 
 			// world matrix for cloud shadows on the surface
 			memcpy (&clouddata->mWorldC0, &mWorld, sizeof (glm::fmat4));
-			/* FIXME: cloud shadows
 			if (prm.cloudrot) {
-				static D3DMATRIX crot (1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);
-				crot._11 =   crot._33 = (float)cos(prm.cloudrot);
-				crot._13 = -(crot._31 = (float)sin(prm.cloudrot));
-				D3DMAT_MatrixMultiply (&clouddata->mWorldC0, &clouddata->mWorldC0, &crot);
-			}*/
+				const float cr = (float)cos(prm.cloudrot);
+				const float sr = (float)sin(prm.cloudrot);
+				glm::fmat4 crot(1.0f);
+				crot[0][0] = cr;  crot[0][2] = -sr;
+				crot[2][0] = sr;  crot[2][2] = cr;
+				clouddata->mWorldC0 = clouddata->mWorldC0 * crot;
+			}
 
 			// world matrix for cloud layer
 			memcpy (&clouddata->mWorldC, &clouddata->mWorldC0, sizeof (glm::fmat4));

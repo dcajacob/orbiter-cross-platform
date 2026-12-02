@@ -39,6 +39,13 @@ void main() {
         return;
     }
     if (alpha < 0.01) discard;
+    if (cockpit > 5.5) {
+        vec3 n = normalize(surfaceNormal);
+        vec3 raw = texel.rgb * material.diffuse.rgb * (lightingParams.y + max(dot(n, toLight), 0.0) * sunRgb);
+        float luma = dot(raw, vec3(0.2126, 0.7152, 0.0722));
+        color = vec4(1.3 * raw / (1.0 + luma), alpha);
+        return;
+    }
     float sunVis = clamp(lightingParams.x, 0.0, 1.0);
     float ambFill = cockpit > 0.5 ? max(lightingParams.y, 0.22 * sunVis) : lightingParams.y;
     float directGain = cockpit > 0.5 ? 0.55 : 0.85;
@@ -47,7 +54,7 @@ void main() {
     if (material.emission.a == 0.0) {
         vec3 n = normalize(surfaceNormal);
         float incidence = max(dot(n, toLight), 0.0);
-        vec3 lamp = cockpit > 0.5 ? texel.rgb : vec3(1.0);
+        vec3 lamp = texel.rgb;
         if (cockpit == 3.0 || cockpit == 5.0) {
             float ink = max(max(texel.r, texel.g), texel.b);
             lamp *= mix(0.04, 1.0, smoothstep(0.4, 0.75, ink));

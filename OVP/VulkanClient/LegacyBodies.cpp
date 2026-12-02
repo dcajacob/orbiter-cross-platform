@@ -119,7 +119,7 @@ SceneMesh BuildUnitSphereMesh(const TextureData* texture, const std::array<float
     if (texture) mesh.textures.push_back(texture); // slot 1 (slot 0 is reserved null/white in SceneMesh)
     MaterialUniform material{};
     material.diffuse = {tint[0], tint[1], tint[2], 1.0f};
-    material.ambient = {tint[0], tint[1], tint[2], 0.0f};
+    material.ambient = {tint[0], tint[1], tint[2], 6.0f};
     material.emission = {0.0f, 0.0f, 0.0f, 0.0f};
     material.specular = {0.0f, 0.0f, 0.0f, 0.0f};
     mesh.groups.push_back({0, unsigned(mesh.indices.size()), texture ? 1u : 0u, material,
