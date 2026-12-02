@@ -1,0 +1,48 @@
+name: Unified Three-Engines Check
+
+on:
+  push:
+    branches: ['codex/unified-three-engines']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-three-engines-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-unit-tests:
+    name: Ubuntu 24.04 Build & Unit Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Ubuntu 24.04 build dependencies
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          cmake ninja-build python3-pil python3-yaml zlib1g-dev
+          libgl1-mesa-dev libglu1-mesa-dev libxrandr-dev libxinerama-dev
+          libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev
+      - name: Check Python scripts and git diff hygiene
+        run: |
+          python3 -m py_compile Tests/Production/CommonFlights/*.py OVP/D3D9Client/Native/CompileShaders.py
+          git diff --check
+      - name: Build production host, celestial modules, and unit tests
+        run: |
+          cmake -S Src/Orbiter/Production -B out/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DORBITER_BUILD_NATIVE_CELESTIAL_MODULES=ON \
+            -DORBITER_BUILD_NATIVE_VESSELS=ON \
+            -DORBITER_BUILD_NATIVE_COCKPIT=ON
+          cmake --build out/host --parallel "$(nproc)"
+          ctest --test-dir out/host --output-on-failure -R 'Production\.Mesh'
+      - name: Build OpenGL client against unified host
+        run: |
+          python3 -B Tests/Production/NativeScene/dependencies.py --cache out/ogl-deps
+          cmake -S OVP/OGLClient/Native -B out/ogl -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DORBITER_ENGINE_BUILD="$PWD/out/host" \
+            -DORBITER_RENDERER_DEPENDENCIES="$PWD/out/ogl-deps" \
+            -DGLFW_BUILD_WAYLAND=OFF
+          cmake --build out/ogl --parallel "$(nproc)"
