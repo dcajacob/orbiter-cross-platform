@@ -4,7 +4,9 @@
 #include "Vsop87.h"
 #include <stdio.h>
 
+#ifndef ORBITER_NATIVE_MODULE
 #define DLLCLBK extern "C" __declspec(dllexport)
+#endif
 
 using namespace std;
 
@@ -18,10 +20,14 @@ inline double Radius (double *data)
 // Base class for planets controlled by VSOP87 solutions
 // ===========================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+VSOPOBJ::VSOPOBJ (const orbiter::native::CelestialInit& context): NativeEphemerisBase (context)
+#else
 VSOPOBJ::VSOPOBJ (OBJHANDLE hCBody): CELBODY2 (hCBody)
+#endif
 {
 	a0 = 1.0;               // should be overwritten by derived class
-	double interval = 10.0; // default sampling interval
+	interval = 10.0;        // default sampling interval
 	prec = 1e-6;            // default precision
 	termidx = 0;
 	termlen = 0;
@@ -42,12 +48,23 @@ bool VSOPOBJ::bEphemeris () const
 	return true;
 }
 
+#ifdef ORBITER_NATIVE_MODULE
+void VSOPOBJ::clbkInit (std::ifstream* cfg)
+{
+	NativeEphemerisBase::clbkInit (cfg);
+	if (cfg) {
+		GetItemReal (*cfg, "ErrorLimit", prec); // read custom precision from config file
+		GetItemReal (*cfg, "SamplingInterval", interval);
+	}
+}
+#else
 void VSOPOBJ::clbkInit (FILEHANDLE cfg)
 {
 	CELBODY2::clbkInit (cfg);
 	oapiReadItem_float (cfg, (char*)"ErrorLimit", prec); // read custom precision from config file
 	oapiReadItem_float (cfg, (char*)"SamplingInterval", interval);
 }
+#endif
 
 void VSOPOBJ::SetSeries (char series)
 {
@@ -65,11 +82,18 @@ bool VSOPOBJ::ReadData (const char *name)
 
 	char cbuf[256];
 	sprintf (cbuf, "Config\\%s\\Data\\Vsop87%c.dat", name, sid);
+#ifdef ORBITER_NATIVE_MODULE
+	ifstream ifs (Host().Resource(cbuf));
+	if (!ifs) {
+		throw std::runtime_error(std::string("Cannot read VSOP87 data: ") + cbuf);
+	}
+#else
 	ifstream ifs (cbuf);
 	if (!ifs) {
 		oapiWriteLogError("VSOP87 %s: Data file not found: %s", name, cbuf);
 		return false;
 	}
+#endif
 
 	ifs >> nalpha;
 
@@ -111,7 +135,12 @@ bool VSOPOBJ::ReadData (const char *name)
 
 	Init();
 
+#ifdef ORBITER_NATIVE_MODULE
+	std::snprintf(cbuf, sizeof(cbuf), "VSOP87(%c) %s: Precision %0.1le, Terms %d/%d", sid, name, prec, nused, ntot);
+	Host().Log(cbuf);
+#else
 	oapiWriteLogV("VSOP87(%c) %s: Precision %0.1le, Terms %d/%d", sid, name, prec, nused, ntot);
+#endif
 	return true;
 }
 
@@ -119,8 +148,13 @@ void VSOPOBJ::Init ()
 {
 	sp[0].t = 0;
 	sp[1].t = interval;
+#ifdef ORBITER_NATIVE_MODULE
+	VsopEphem (Host().TimeToMJD(sp[0].t), sp[0].param);
+	VsopEphem (Host().TimeToMJD(sp[1].t), sp[1].param);
+#else
 	VsopEphem (oapiTime2MJD(sp[0].t), sp[0].param);
 	VsopEphem (oapiTime2MJD(sp[1].t), sp[1].param);
+#endif
 	sp[0].rad = Radius (sp[0].param);
 	sp[1].rad = Radius (sp[1].param);
 }
@@ -220,12 +254,18 @@ void VSOPOBJ::VsopFastEphem (double simt, double *ret)
 	if (sp[0].t < sp[1].t) s0 = sp+0, s1 = sp+1;
 	else                   s0 = sp+1, s1 = sp+0;
 
+#ifdef ORBITER_NATIVE_MODULE
+	const auto toMjd = [&](double simTime) { return Host().TimeToMJD(simTime); };
+#else
+	const auto toMjd = [&](double simTime) { return oapiTime2MJD(simTime); };
+#endif
+
 	if (simt >= s0->t && simt <= s1->t) { // interpolate
 		Interpolate (simt, ret, s0, s1);
 	} else if (simt > s1->t) {
 		if (simt <= s1->t + interval) {
 			s0->t = s1->t + interval;
-			VsopEphem (oapiTime2MJD (s0->t), s0->param);
+			VsopEphem (toMjd (s0->t), s0->param);
 			if (fmtflag & EPHEM_POLAR) { // check for phase wrap in longitude
 				if      (s0->param[0]-s1->param[0] >  PI) s1->param[0] += 2.0*PI;
 				else if (s0->param[0]-s1->param[0] < -PI) s1->param[0] -= 2.0*PI;
@@ -235,7 +275,7 @@ void VSOPOBJ::VsopFastEphem (double simt, double *ret)
 			Interpolate (simt, ret, s1, s0);
 		} else {
 			s0->t = simt;
-			VsopEphem (oapiTime2MJD (s0->t), s0->param);
+			VsopEphem (toMjd (s0->t), s0->param);
 			if (!(fmtflag & EPHEM_POLAR))
 				s0->rad = Radius (s0->param);
 			for (int i = 0; i < 6; i++) ret[i] = s0->param[i];
@@ -243,7 +283,7 @@ void VSOPOBJ::VsopFastEphem (double simt, double *ret)
 	} else {
 		if (simt >= s0->t - interval) {
 			s1->t = s0->t - interval;
-			VsopEphem (oapiTime2MJD (s1->t), s1->param);
+			VsopEphem (toMjd (s1->t), s1->param);
 			if (fmtflag & EPHEM_POLAR) { // check for phase wrap in longitude
 				if      (s1->param[0]-s0->param[0] >  PI) s0->param[0] += 2.0*PI;
 				else if (s1->param[0]-s0->param[0] < -PI) s0->param[0] -= 2.0*PI;
@@ -253,9 +293,9 @@ void VSOPOBJ::VsopFastEphem (double simt, double *ret)
 			Interpolate (simt, ret, s1, s0);
 		} else {
 			s1->t = simt;
-			VsopEphem (oapiTime2MJD (s1->t), s1->param);
+			VsopEphem (toMjd (s1->t), s1->param);
 			s0->t = simt + interval;
-			VsopEphem (oapiTime2MJD (s0->t), s0->param);
+			VsopEphem (toMjd (s0->t), s0->param);
 			if (fmtflag & EPHEM_POLAR) { // check for phase wrap in longitude
 				if      (s0->param[0]-s1->param[0] >  PI) s1->param[0] += 2.0*PI;
 				else if (s0->param[0]-s1->param[0] < -PI) s1->param[0] -= 2.0*PI;

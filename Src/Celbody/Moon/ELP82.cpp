@@ -1,7 +1,11 @@
 #include <math.h>
 #include <fstream>
 
+#ifdef ORBITER_NATIVE_MODULE
+#include "Production/NativeEphemerisModule.h"
+#else
 #include "OrbiterAPI.h"
+#endif
 
 using namespace std;
 
@@ -147,6 +151,7 @@ void ELP82_exit ()
 		}
 	}
 	cur_prec = -1.0;
+	need_terms = true;
 }
 
 // ===========================================================
@@ -155,7 +160,11 @@ void ELP82_exit ()
 // parameters. The number of terms read depends on requested precision.
 // ===========================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+int ELP82_read (double prec, orbiter::native::CelestialHost& host)
+#else
 int ELP82_read (double prec)
+#endif
 {
 	// Term structure interfaces
 	typedef struct {
@@ -192,11 +201,18 @@ int ELP82_read (double prec)
 	pre[2] = prec*ath;
 
 	const char *datf = "Config\\Moon\\Data\\ELP82.dat";
+#ifdef ORBITER_NATIVE_MODULE
+	ifstream ifs (host.Resource(datf));  // term data stream
+	if (!ifs) {
+		throw std::runtime_error(std::string("Cannot read ELP82 data: ") + datf);
+	}
+#else
 	ifstream ifs (datf);  // term data stream
 	if (!ifs) {
 		oapiWriteLogError("ELP82: Data file not found: %s", datf);
 		return -1;
 	}
+#endif
 
 	// Read terms for main problem
 	for (ific = 0; ific < 3; ific++) {
@@ -289,7 +305,13 @@ int ELP82_read (double prec)
 	// Add: PlanetaryPerturbations
 	// Add: FiguresTides
 
+#ifdef ORBITER_NATIVE_MODULE
+	char info[128];
+	std::snprintf(info, sizeof(info), "ELP82: Precision %0.1le, Terms %d/%d", prec, ntot, mtot);
+	host.Log(info);
+#else
 	oapiWriteLogV("ELP82: Precision %0.1le, Terms %d/%d", prec, ntot, mtot);
+#endif
 
 	need_terms = false;
 	cur_prec   = prec;
@@ -306,7 +328,11 @@ int ELP82_read (double prec)
 // - Added time derivatives (output in r[3] to r[5])
 // ===========================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+int ELP82 (double mjd, double *r, orbiter::native::CelestialHost& host)
+#else
 int ELP82 (double mjd, double *r)
+#endif
 {
 	int k, iv, nt;
 	double t[5];
@@ -317,7 +343,11 @@ int ELP82 (double mjd, double *r)
 
 	// Initialisation
 
+#ifdef ORBITER_NATIVE_MODULE
+	if (need_terms) ELP82_read (def_prec, host);
+#else
 	if (need_terms) ELP82_read (def_prec);
+#endif
 
 	// substitution of time
 

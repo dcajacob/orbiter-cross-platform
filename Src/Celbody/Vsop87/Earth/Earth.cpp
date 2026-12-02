@@ -9,12 +9,20 @@
 // class Earth: implementation
 // ======================================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+Earth::Earth (const orbiter::native::CelestialInit& context): VSOPOBJ (context)
+#else
 Earth::Earth (OBJHANDLE hCBody): VSOPOBJ (hCBody)
+#endif
 {
 	a0         = 1.0;   // semi-major axis [AU]
 }
 
+#ifdef ORBITER_NATIVE_MODULE
+void Earth::clbkInit (std::ifstream* cfg)
+#else
 void Earth::clbkInit (FILEHANDLE cfg)
+#endif
 {
 	VSOPOBJ::clbkInit (cfg);
 	ReadData ("Earth");
@@ -37,6 +45,9 @@ int Earth::clbkFastEphemeris (double simt, int req, double *ret)
 // API interface
 // ======================================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+ORBITER_DEFINE_NATIVE_EPHEMERIS_MODULE(Earth, "Legacy Earth VSOP87")
+#else
 DLLCLBK void InitModule (HINSTANCE hModule)
 {}
 
@@ -52,3 +63,4 @@ DLLCLBK void ExitInstance (CELBODY *body)
 {
 	delete (Earth*)body;
 }
+#endif

@@ -78,7 +78,19 @@ void NativeCelestialServices::ConfigFailure(const std::filesystem::path& path) {
 void NativeCelestialServices::Log(const std::string& message) {std::clog<<message<<'\n';}
 double NativeCelestialServices::SimulationMJD() const {return CelestialClock().MJD0;}
 double NativeCelestialServices::TimeToMJD(double seconds) const {return CelestialClock().MJD_ref+Day(seconds);}
-std::filesystem::path NativeCelestialServices::Resource(const std::string& name) const {return data.Resolve(name);}
+std::filesystem::path NativeCelestialServices::Resource(const std::string& name) const
+{
+    if (data.Contains(name)) return data.Resolve(name);
+    const std::string normalized = ResourceResolver::Normalize(name);
+    constexpr const char prefix[] = "config/";
+    if (normalized.compare(0, sizeof(prefix) - 1, prefix) == 0) {
+        const std::string trimmed = normalized.substr(sizeof(prefix) - 1);
+        if (config.Contains(trimmed)) return config.Resolve(trimmed);
+    } else if (config.Contains(normalized)) {
+        return config.Resolve(normalized);
+    }
+    return data.Resolve(name);
+}
 double NativeCelestialServices::RotationPeriod(const CelestialBody& body) const {return body.RotT();}
 VECTOR3 NativeCelestialServices::GlobalPosition(const CelestialBody& body) const
 {const auto& p=body.GPos();return {p.x,p.y,p.z};}

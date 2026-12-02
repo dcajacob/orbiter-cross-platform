@@ -2,6 +2,7 @@
 // Licensed under the MIT License
 // Production SDK read/delegation functions, adapted to the actual native world.
 #include "NativeGraphics.h"
+#include "ResourceResolver.h"
 #include "VesselLifetime.h"
 #include "VesselServices.h"
 #include "RigidBodyServices.h"
@@ -127,8 +128,16 @@ VesselLifetimeServices& lifetime() {
     if(!result)throw std::logic_error("Native vessel lifetime service is not bound");return *result;
 }
 void validateCreation(const char* name,const char* classname) {
-    if(!name || !*name || std::strlen(name)>=64 || !classname || !*classname || std::strpbrk(name,"\r\n:;, /\\") ||
+    // Vessel headers preserve interior spaces, as used by NASSP crew and ALSEP.
+    if(!name || !*name || std::strlen(name)>=64 || name[0]==' ' || name[std::strlen(name)-1]==' ' ||
+       !classname || !*classname || std::strpbrk(name,"\r\n\t:;,") ||
        GetNativeRenderContext().world->GetVessel(name,true))throw std::runtime_error("Invalid or duplicate native vessel name/class");
+    // The legacy Stage module uses its vessel name as a relative mesh path.
+    if(std::strpbrk(name,"/\\")) {
+        if(ResourceResolver::Normalize(classname)!="stage")
+            throw std::runtime_error("Path separators are only allowed in legacy Stage vessel names");
+        ResourceResolver::Normalize(name);
+    }
 }
 }
 OBJHANDLE oapiSetFocusObject(OBJHANDLE handle) {
@@ -505,9 +514,25 @@ void sscan_state (char *str, AnimState &s)
 	return GetNativeRenderContext().time->SimT0;
 }
 
+static bool IsValidBodyHandle (const PlanetarySystem *psys, const Body *body)
+{
+	if (!body) return false;
+	if (!psys) return true;
+	if (psys->isObject (body)) return true;
+	for (size_t i = 0; i < psys->nPlanet(); ++i) {
+		const Planet *planet = psys->GetPlanet (static_cast<int>(i));
+		if (!planet) continue;
+		for (orbiter::production::UInt32 j = 0; j < planet->nBase(); ++j)
+			if (planet->GetBase (j) == body) return true;
+	}
+	return false;
+}
+
  double oapiGetSize (OBJHANDLE hObj)
 {
-	return ((Body*)hObj)->Size();
+	const auto *body = static_cast<const Body*>(hObj);
+	if (!IsValidBodyHandle (GetNativeRenderContext().world, body)) return 0.0;
+	return body->Size();
 }
 
  oapi::Sketchpad *oapiGetSketchpad (SURFHANDLE surf)
@@ -746,6 +771,28 @@ void oapiBlt(SURFHANDLE target,SURFHANDLE source,int x,int y,int sx,int sy,int w
         if(warn){std::clog<<"Obsolete oapiBlt: colour key argument not supported by graphics client\n";warn=false;}
     }
     if(!graphics->clbkBlt(target,x,y,source,sx,sy,width,height))throw std::runtime_error("Native oapiBlt: graphics surface copy failed");
+}
+
+void oapiBlt(SURFHANDLE target,SURFHANDLE source,
+    const oapi::SdkRectangle* targetRect,const oapi::SdkRectangle* sourceRect)
+{
+    if(!source || !target || !targetRect || !sourceRect)return;
+    const int tw=targetRect->right-targetRect->left;
+    const int th=targetRect->bottom-targetRect->top;
+    const int sw=sourceRect->right-sourceRect->left;
+    const int sh=sourceRect->bottom-sourceRect->top;
+    if(tw<=0 || th<=0 || sw<=0 || sh<=0)return;
+    if(auto* graphics=GetNativeRenderContext().graphics) {
+        graphics->clbkScaleBlt(target,targetRect->left,targetRect->top,tw,th,
+            source,sourceRect->left,sourceRect->top,sw,sh);
+    }
+}
+
+void oapiSetSurfaceColourKey(SURFHANDLE surface,oapi::UInt32 key)
+{
+    if(surface)
+        if(auto* graphics=GetNativeRenderContext().graphics)
+            graphics->clbkSetSurfaceColourKey(surface,key);
 }
 
 oapi::Brush* oapiCreateBrush(oapi::UInt32 color) {

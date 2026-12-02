@@ -40,6 +40,25 @@ endforeach()
 if(TARGET orbiter_reference_math)
     target_link_options(orbiter_native_EarthAtmJ71G PRIVATE -Wl,--wrap=exp)
 endif()
+
+add_library(orbiter_native_earth MODULE
+    "${_celbody_sources}/Vsop87/Vsop87.cpp"
+    "${_celbody_sources}/Vsop87/Earth/Earth.cpp")
+target_compile_definitions(orbiter_native_earth PRIVATE ORBITER_NATIVE_MODULE)
+target_include_directories(orbiter_native_earth PRIVATE "${_celbody_sources}/Vsop87")
+target_link_libraries(orbiter_native_earth PRIVATE orbiter_production_boundary)
+set_target_properties(orbiter_native_earth PROPERTIES PREFIX "" OUTPUT_NAME Earth
+    LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/NativeModules/Celbody"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/NativeModules/Celbody")
+
+add_library(orbiter_native_moon MODULE
+    "${_celbody_sources}/Moon/ELP82.cpp"
+    "${_celbody_sources}/Moon/Moon.cpp")
+target_compile_definitions(orbiter_native_moon PRIVATE ORBITER_NATIVE_MODULE)
+target_link_libraries(orbiter_native_moon PRIVATE orbiter_production_boundary)
+set_target_properties(orbiter_native_moon PROPERTIES PREFIX "" OUTPUT_NAME Moon
+    LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/NativeModules/Celbody"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/NativeModules/Celbody")
 if(BUILD_TESTING)
     add_executable(production_native_world_observer "${CMAKE_CURRENT_LIST_DIR}/../../../Tests/Production/World/NativeObserve.cpp")
     target_link_libraries(production_native_world_observer PRIVATE orbiter_production_boundary)

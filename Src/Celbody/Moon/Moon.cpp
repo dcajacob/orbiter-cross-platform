@@ -3,8 +3,12 @@
 
 #define ORBITER_MODULE
 
+#ifdef ORBITER_NATIVE_MODULE
+#include "Production/NativeEphemerisModule.h"
+#else
 #include "OrbiterAPI.h"
 #include "CelbodyAPI.h"
+#endif
 
 // ===========================================================
 // Local prototypes
@@ -12,8 +16,13 @@
 
 void ELP82_init ();
 void ELP82_exit ();
+#ifdef ORBITER_NATIVE_MODULE
+int  ELP82_read (double prec, orbiter::native::CelestialHost& host);
+int  ELP82 (double mjd, double *r, orbiter::native::CelestialHost& host);
+#else
 int  ELP82_read (double prec);
 int  ELP82 (double mjd, double *r);
+#endif
 void Interpolate (double t, double *data, const Sample *s0, const Sample *s1);
 inline double Radius (double *data)
 { return sqrt (data[0]*data[0] + data[1]*data[1] + data[2]*data[2]); }
@@ -23,6 +32,16 @@ inline double Radius (double *data)
 // class Moon: interface
 // ======================================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+class Moon: public NativeEphemerisBase {
+public:
+	Moon (const orbiter::native::CelestialInit& context);
+	~Moon () override { ELP82_exit(); }
+	void clbkInit (std::ifstream* cfg) override;
+	bool bEphemeris () const override { return true; }
+	int clbkEphemeris (double mjd, int req, double *ret) override;
+	int clbkFastEphemeris (double simt, int req, double *ret) override;
+#else
 class Moon: public CELBODY2 {
 public:
 	Moon (OBJHANDLE hObj);
@@ -30,6 +49,7 @@ public:
 	bool bEphemeris () const { return true; }
 	int clbkEphemeris (double mjd, int req, double *ret);
 	int clbkFastEphemeris (double simt, int req, double *ret);
+#endif
 
 private:
 	double prec;      // tolerance limit
@@ -41,6 +61,81 @@ private:
 // class Moon: implementation
 // ======================================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+Moon::Moon (const orbiter::native::CelestialInit& context): NativeEphemerisBase (context)
+{
+	ELP82_init();
+	prec = 1e-6;
+	interval = 71.0;     // sample interval [s] => interpolation error ~0.1m
+	sp[0].t = sp[1].t = -1e20; // invalidate
+}
+
+void Moon::clbkInit (std::ifstream* cfg)
+{
+	if (cfg) GetItemReal (*cfg, "ErrorLimit", prec);
+	ELP82_read (prec, Host());
+	NativeEphemerisBase::clbkInit (cfg);
+
+	// Initialise the sampling points
+	sp[0].t = 0;
+	sp[1].t = interval;
+	ELP82 (Host().TimeToMJD(sp[0].t), sp[0].param, Host());
+	ELP82 (Host().TimeToMJD(sp[1].t), sp[1].param, Host());
+	sp[0].rad = Radius (sp[0].param);
+	sp[1].rad = Radius (sp[1].param);
+}
+
+int Moon::clbkEphemeris (double mjd, int req, double *ret)
+{
+	ELP82 (mjd, ret, Host());
+	if (req & (EPHEM_BARYPOS | EPHEM_BARYVEL))
+		for (int i = 6; i < 12; i++) ret[i] = ret[i-6];
+	return req | (EPHEM_TRUEPOS | EPHEM_TRUEVEL | EPHEM_BARYISTRUE);
+}
+
+int Moon::clbkFastEphemeris (double simt, int req, double *ret)
+{
+	Sample *s0, *s1;
+	
+	if (sp[0].t < sp[1].t) s0 = sp+0, s1 = sp+1;
+	else                   s0 = sp+1, s1 = sp+0;
+
+	if (simt >= s0->t && simt <= s1->t) { // interpolate
+		Interpolate (simt, ret, s0, s1);
+	} else if (simt > s1->t) {
+		if (simt <= s1->t + interval) {
+			s0->t = s1->t + interval;
+			ELP82 (Host().TimeToMJD (s0->t), s0->param, Host());
+			s0->rad = Radius (s0->param);
+			Interpolate (simt, ret, s1, s0);
+		} else {
+			s0->t = simt;
+			ELP82 (Host().TimeToMJD (s0->t), s0->param, Host());
+			s0->rad = Radius (s0->param);
+			for (int i = 0; i < 6; i++) ret[i] = s0->param[i];
+		}
+	} else {
+		if (simt >= s0->t - interval) {
+			s1->t = s0->t - interval;
+			ELP82 (Host().TimeToMJD (s1->t), s1->param, Host());
+			s1->rad = Radius (s1->param);
+			Interpolate (simt, ret, s1, s0);
+		} else {
+			s1->t = simt;
+			ELP82 (Host().TimeToMJD (s1->t), s1->param, Host());
+			s1->rad = Radius (s1->param);
+			s0->t = simt + interval;
+			ELP82 (Host().TimeToMJD (s0->t), s0->param, Host());
+			s0->rad = Radius (s0->param);
+			for (int i = 0; i < 6; i++) ret[i] = s1->param[i];
+		}
+	}
+
+	if (req & (EPHEM_BARYPOS | EPHEM_BARYVEL))
+		for (int i = 6; i < 12; i++) ret[i] = ret[i-6];
+	return req | (EPHEM_TRUEPOS | EPHEM_TRUEVEL | EPHEM_BARYISTRUE);
+}
+#else
 Moon::Moon (OBJHANDLE hObj): CELBODY2 (hObj)
 {
 	prec = 1e-6;
@@ -113,6 +208,7 @@ int Moon::clbkFastEphemeris (double simt, int req, double *ret)
 		for (int i = 6; i < 12; i++) ret[i] = ret[i-6];
 	return req | (EPHEM_TRUEPOS | EPHEM_TRUEVEL | EPHEM_BARYISTRUE);
 }
+#endif
 
 // ===========================================================
 // Name: Interpolate()
@@ -174,6 +270,9 @@ void Interpolate (double t, double *data, const Sample *s0, const Sample *s1)
 // DLL entry point
 // ===========================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+ORBITER_DEFINE_NATIVE_EPHEMERIS_MODULE(Moon, "Legacy Moon ELP82")
+#else
 DLLCLBK void InitModule (HINSTANCE hModule)
 {
 	ELP82_init();
@@ -193,3 +292,4 @@ DLLCLBK void ExitInstance (CELBODY *body)
 {
 	delete (Moon*)body;
 }
+#endif

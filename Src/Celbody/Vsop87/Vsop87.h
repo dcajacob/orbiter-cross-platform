@@ -4,8 +4,12 @@
 #ifndef __VSOP_H
 #define __VSOP_H
 
+#ifdef ORBITER_NATIVE_MODULE
+#include "Production/NativeEphemerisModule.h"
+#else
 #include "OrbiterAPI.h"
 #include "CelbodyAPI.h"
+#endif
 
 #define VSOP_MAXALPHA 5		// max power of time
 
@@ -17,12 +21,21 @@ typedef double TERM3[3];
 // Base class for planets controlled by VSOP87 solutions
 // ===========================================================
 
+#ifdef ORBITER_NATIVE_MODULE
+class VSOPOBJ: public NativeEphemerisBase {
+public:
+	VSOPOBJ (const orbiter::native::CelestialInit& context);
+	virtual ~VSOPOBJ ();
+	bool bEphemeris() const override;
+	void clbkInit (std::ifstream* cfg) override;
+#else
 class DLLEXPORT VSOPOBJ: public CELBODY2 {
 public:
 	VSOPOBJ (OBJHANDLE hCBody);
 	virtual ~VSOPOBJ ();
 	bool bEphemeris() const;
 	void clbkInit (FILEHANDLE cfg);
+#endif
 
 protected:
 	void SetSeries (char series);

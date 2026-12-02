@@ -238,7 +238,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
 #endif
 {
     Resources& resources;const ResourceResolver& config;Config settings;TimeData time;CFG_PHYSICSPRM physics{};
-    PlanetarySystem* system=nullptr;NativeRenderContext render;bool updating=false,force=true,running=false,playback=false,active=true;
+    PlanetarySystem* system=nullptr;NativeRenderContext render;bool updating=false,force=true,running=false,playback=false,active=true,allowAddonVessels=false;
     MeshManager meshes;NativeCelestialServices celestial;std::unique_ptr<NativeElevationServices> terrain;
     std::unique_ptr<WorldVesselServices> vessels;WorldOwner world;std::unique_ptr<NativeModule> graphicsModule;
     std::ofstream lifecycle,trace,flightTrace,inputTrace,inputEvents,thrustTrace,animationTrace,controlTrace,mathTrace,contactTrace;
@@ -752,7 +752,6 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         if(render.graphics)render.graphics->CloseSession();
         if(baseResources){Base::DestroyStaticDeviceObjects();baseResources=false;}
 #ifdef ORBITER_NATIVE_COCKPIT
-        annotations.Clear();
         if (guiCreated) {
             render.graphics->ShutdownGui();
             DestroyCockpitGui();
@@ -764,6 +763,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         // Match the production Windows cockpit shutdown order while the
         // graphics context and logical world still exist.
         meshes.Flush();world.Reset();
+        annotations.Clear();
 #else
         world.Reset();meshes.Flush();
 #endif
@@ -786,6 +786,9 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
     }
     void Initialize(const std::filesystem::path& master,const std::filesystem::path& scenario,const std::filesystem::path& evidence,double captureTime) {
         if(!settings.Load(master.string().c_str())) throw std::runtime_error("Cannot load explicit production configuration");
+        bool allowAddonConfig=false;
+        settings.GetBool("AllowAddonVessels",allowAddonConfig);
+        allowAddonVessels=allowAddonVessels || allowAddonConfig;
 #ifdef ORBITER_NATIVE_COCKPIT
         optionsPath=master;
         int axis;
@@ -796,10 +799,12 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
             render.joystickTwistAxis=settings.GetInt("NativeJoystickRudderAxis",axis) && axis>=-1 && axis<=15 ? axis : 2;
 #endif
 #ifdef ORBITER_NATIVE_COCKPIT
-        bool terminalMfdRequested=false;
+        bool terminalMfdRequested=false,apolloRtccMfdRequested=false,projectApolloMfdRequested=false;
         for(const auto& plugin:settings.GetActiveModules()) {
-            if(CompareText(plugin.c_str(),"LuaMFD"))unsupported("application plugins in this external-view host");
-            terminalMfdRequested=true;
+            if(!CompareText(plugin.c_str(),"LuaMFD"))terminalMfdRequested=true;
+            else if(allowAddonVessels && !CompareText(plugin.c_str(),"ApolloRTCCMFD"))apolloRtccMfdRequested=true;
+            else if(allowAddonVessels && !CompareText(plugin.c_str(),"ProjectApolloMFD"))projectApolloMfdRequested=true;
+            else unsupported("application plugins in this external-view host");
         }
 #else
         if(!settings.GetActiveModules().empty())unsupported("application plugins in this external-view host");
@@ -885,6 +890,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
             auto& self=*static_cast<Runtime*>(context);auto result=self.render.graphics->LoadTextureResource(name,flags);
             if(!result)throw std::runtime_error(std::string("Required stock mesh texture could not load: ")+name);return result;
         };
+        mesh.retainTexture=[](void* context,MeshSurface texture){if(texture)static_cast<Runtime*>(context)->render.graphics->clbkIncrSurfaceRef(texture);};
         mesh.releaseTexture=[](void* context,MeshSurface texture){if(texture)static_cast<Runtime*>(context)->render.graphics->ReleaseTextureResource(texture);};
         mesh.error=[](void*,const char* text){throw std::runtime_error(text);};mesh.allocation=[](void*,const char*,int){};BindMeshServices(mesh);
 #ifdef ORBITER_NATIVE_COCKPIT
@@ -897,6 +903,8 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         render.graphics->InitGui();
         static bool modesRegistered=false;if(!modesRegistered){Instrument::RegisterBuiltinModes();modesRegistered=true;}
         if(terminalMfdRequested)scripts.LoadTerminalMfd();
+        if(apolloRtccMfdRequested)scripts.LoadApolloMfd("ApolloRTCCMFD");
+        if(projectApolloMfdRequested)scripts.LoadApolloMfd("ProjectApolloMFD");
         Instrument::GlobalInit(render.graphics);instrumentResources=true;
 #endif
         Base::CreateStaticDeviceObjects();baseResources=true;
@@ -919,6 +927,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
         }
 #endif
         for(auto* body:system->GetVessels()) {
+            if(allowAddonVessels)continue;
             auto* vessel=body->GetModuleInterface();const char* type=vessel->GetClassName();
             const bool pb=CompareText(type,"ShuttlePB")==0 && vessel->Version()==2 && vessel->GetMeshCount()==1 && vessel->GetThrusterCount()==16 && vessel->GetPropellantCount()==1;
             const bool iss=CompareText(type,"ProjectAlpha_ISS")==0 && vessel->Version()==0 && vessel->GetMeshCount()==1;
@@ -962,7 +971,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
 #ifndef ORBITER_NATIVE_COCKPIT
         render.camera->Update();
 #endif
-        if(system->nGrav()!=41)throw std::runtime_error("This native scene requires the actual stock Sol world");
+        if(!allowAddonVessels && system->nGrav()!=41)throw std::runtime_error("This native scene requires the actual stock Sol world");
         WriteTrace();
     }
     bool IsUpdating() const override {return updating;}
@@ -1210,6 +1219,7 @@ struct Runtime final:BodyServices,RigidBodyServices,SurfaceServices,NavigationSe
 #ifdef ORBITER_NATIVE_COCKPIT
         if(playbackTrace.is_open() && !completedTicks)playback_observation::Row(playbackTrace,0);
         if(!cockpitObserved && render.camera->IsInternal()){CockpitSnapshot();cockpitObserved=true;}
+        scripts.PreStep(time.SimT0,time.SimDT,time.MJD0);
 #endif
         for(UInt32 i=0;i<system->nVessel();++i)system->GetVessel(i)->ModulePreStep(time.SimT0,time.SimDT,time.MJD0);}
     void PlaybackStep() override {
@@ -1357,9 +1367,9 @@ int main(int argc,char** argv) {
         std::map<std::string,std::string> arguments;
         for(int i=1;i<argc;++i) {
             std::string name=argv[i];
-            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan|d3d9 --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --isolated-renderer-random --run]\n";return 0;}
+            if(name=="--help") {std::cout<<"orbiter-production --assets PATH --data PATH --modules PATH --planets PATH --config PATH --scenario PATH [--graphics opengl|vulkan|d3d9 --keymap PATH --save PATH --replay PATH --evidence PATH --fixed-step S --ticks N --render-every N --frames N --sessions N --frame-delay-ms N --fixed-ui-clock --isolated-renderer-random --allow-addon-vessels --run]\n";return 0;}
             if(name.rfind("--",0)!=0 || arguments.count(name))throw std::runtime_error("Invalid or duplicate argument: "+name);
-            if(name=="--run" || name=="--fixed-ui-clock" || name=="--isolated-renderer-random"){arguments[name]="1";continue;}
+            if(name=="--run" || name=="--fixed-ui-clock" || name=="--isolated-renderer-random" || name=="--allow-addon-vessels"){arguments[name]="1";continue;}
             if(i+1==argc || std::string(argv[i+1]).rfind("--",0)==0)throw std::runtime_error("Argument value missing: "+name);
             arguments[name]=argv[++i];
         }
@@ -1367,6 +1377,7 @@ int main(int argc,char** argv) {
         allowed.push_back("--fixed-system-step");
         allowed.push_back("--graphics");
         allowed.push_back("--isolated-renderer-random");
+        allowed.push_back("--allow-addon-vessels");
         for(const auto& entry:arguments)if(std::find(allowed.begin(),allowed.end(),entry.first)==allowed.end())throw std::runtime_error("Unknown argument: "+entry.first);
         for(const char* name:{"--assets","--data","--modules","--planets","--config","--scenario"})if(!arguments.count(name))throw std::runtime_error(std::string("Required argument missing: ")+name);
         const auto absolute=[&](const char* name){return std::filesystem::absolute(arguments.at(name));};
@@ -1411,8 +1422,10 @@ int main(int argc,char** argv) {
         if(arguments.count("--save"))save=absolute("--save");
         else {const char* data=std::getenv("XDG_DATA_HOME");const char* home=std::getenv("HOME");if(data && *data)save=std::filesystem::path(data)/"orbiter/Scenarios/Quicksave.scn";else if(home)save=std::filesystem::path(home)/".local/share/orbiter/Scenarios/Quicksave.scn";else throw std::runtime_error("Provide --save or a user data directory");}
         unsigned launches=0;bool startRunning=arguments.count("--run")!=0;
+        const bool allowAddonVessels=arguments.count("--allow-addon-vessels")!=0;
         for(int session=0;session<sessions;++session) {
             Runtime application(resources,graphicsPath);
+            application.allowAddonVessels=allowAddonVessels;
             ++launches;
             const auto output=evidence.empty() || (sessions==1 && launches==1)?evidence:evidence/("session-"+std::to_string(launches));
 #ifdef ORBITER_NATIVE_COCKPIT
