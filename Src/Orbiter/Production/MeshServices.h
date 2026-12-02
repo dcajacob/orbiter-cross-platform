@@ -14,6 +14,7 @@ struct MeshServices {
     void* context = nullptr;
     std::filesystem::path (*path)(void*, const char*) = nullptr;
     MeshSurface (*loadTexture)(void*, const char*, UInt32) = nullptr;
+    void (*retainTexture)(void*, MeshSurface) = nullptr;
     void (*releaseTexture)(void*, MeshSurface) = nullptr;
     void (*error)(void*, const char*) = nullptr;
     void (*allocation)(void*, const char*, int) = nullptr;

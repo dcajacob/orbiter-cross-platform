@@ -821,7 +821,7 @@ int OGLClient::EditMeshGroup (DEVMESHHANDLE hMesh, int grpidx, GROUPEDITSPEC *ge
  */
 void OGLClient::clbkIncrSurfaceRef (SURFHANDLE surf)
 {
-	((OGLTexture *)surf)->AddRef();
+	if (surf) ((OGLTexture *)surf)->AddRef();
 }
 
 /**

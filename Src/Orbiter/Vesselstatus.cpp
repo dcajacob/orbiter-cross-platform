@@ -63,7 +63,7 @@ bool Vessel::ParseScenarioLine (char *line, VESSELSTATUS &vs)
 			if (pd = strtok (NULL, ":")) {
 				sscanf (pd, "%d", &vs.port);
 				vs.port--;
-				base->Pad_EquPos (vs.port, vs.vdata[0].x, vs.vdata[0].y);
+				if (base) base->Pad_EquPos (vs.port, vs.vdata[0].x, vs.vdata[0].y);
 				// place ship in centre of landing pad by default
 			}
 		}

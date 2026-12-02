@@ -105,6 +105,10 @@ void Mesh::Set (const Mesh &mesh)
 		Tex = new MeshSurface[nTex]; TRACENEW
 		memcpy (Tex, mesh.Tex, nTex*sizeof(MeshSurface));
 		textureSources = mesh.textureSources;
+		const auto& services=GetMeshServices();
+		if (services.retainTexture)
+			for (i = 0; i < nTex; i++)
+				if (Tex[i]) services.retainTexture(services.context, Tex[i]);
 	}
 	if (GrpSetup = mesh.GrpSetup) {
 		GrpCnt = new MeshVector3[nGrp]; TRACENEW
@@ -150,6 +154,7 @@ void Mesh::Setup ()
 
 void Mesh::SetupGroup (UInt32 grp)
 {
+	if (!Grp[grp].nVtx) { GrpCnt[grp] = {0.0f, 0.0f, 0.0f}; GrpRad[grp] = 0.0f; return; }
 	UInt32 i;
 	float x, y, z, dx, dy, dz, d2, d2max;
 	float invtx = (float)(1.0/Grp[grp].nVtx);
@@ -674,10 +679,11 @@ int Mesh::AddTexture (MeshSurface tex)
 bool Mesh::SetTexture (UInt32 texidx, MeshSurface tex, bool release_old)
 {
 	if (texidx >= nTex) return false;  // index out of range
-	if (Tex[texidx] && release_old) {
-		const auto& services=GetMeshServices();
+	const auto& services=GetMeshServices();
+	if (tex && services.retainTexture)
+		services.retainTexture(services.context, tex);
+	if (Tex[texidx] && release_old && services.releaseTexture)
 		services.releaseTexture(services.context, Tex[texidx]);
-	}
 	Tex[texidx] = tex;
 	if (texidx < textureSources.size()) textureSources[texidx] = {};
 	return true;

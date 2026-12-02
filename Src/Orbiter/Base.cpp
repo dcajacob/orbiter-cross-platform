@@ -649,14 +649,14 @@ int Base::OccupyPad (Vessel *vessel, int pad, bool forcepad)
 	UInt32 i;
 
 	if (forcepad) {
-		if (pad < 0) return -1;
+		if (pad < 0 || static_cast<UInt32>(pad) >= npad) return -1;
 		if (lspec[pad].status == 0) padfree--;
 		lspec[pad].status = 1;
 		lspec[pad].vessel = GetSurfaceServices().VesselState(vessel);
 		return pad;
 	}
 	if (!padfree) return -1;
-	if (pad >= 0 && lspec[pad].status == 0) {
+	if (pad >= 0 && static_cast<UInt32>(pad) < npad && lspec[pad].status == 0) {
 		lspec[pad].status = 1;
 		lspec[pad].vessel = GetSurfaceServices().VesselState(vessel);
 		padfree--;

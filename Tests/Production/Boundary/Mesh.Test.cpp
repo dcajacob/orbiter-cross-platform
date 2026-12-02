@@ -3,6 +3,7 @@
 #include "Production/ResourceResolver.h"
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 using namespace orbiter::production;
@@ -104,6 +105,18 @@ int main(int argc,char** argv)
             mesh.AddTexture(&env.textureToken);
         }
         {
+            std::istringstream input("MSHX1\nGROUPS 2\nLABEL empty\nFLAG 5\nGEOM 0 0\n"
+                                     "GEOM 3 1\n0 0 0\n1 0 0\n0 1 0\n0 1 2\n");
+            Mesh parsed;
+            input >> parsed;
+            require(input && parsed.nGroup()==2,"An empty group changed the declared MSHX1 group order");
+            Mesh copy(parsed);
+            require(copy.GetGroup(0)->nVtx==0 && copy.GetGroup(0)->nIdx==0 && copy.GetGroup(0)->UsrFlag==5,
+                "Empty group lost its geometry count or flags during a mesh copy");
+            require(copy.GetGroup(1)->nVtx==3 && copy.GetGroup(1)->nIdx==3,
+                "Empty geometry shifted the following mesh group");
+        }
+        {
             // Empty panel groups own zero-length arrays too. Replacing those
             // buffers must release them, including empty-to-empty appends.
             const NTVERTEX vertices[3]{{0,0,0,0,0,1,0,0},{1,0,0,0,0,1,1,0},{0,1,0,0,0,1,0,1}};
@@ -126,6 +139,33 @@ int main(int argc,char** argv)
             }
         }
         require(env.releases==1 && env.allocations>0,"Host resource lifetime callbacks were not routed");
+        {
+            struct RetainedEnv {
+                int tokenA=1, tokenB=2;
+                int retains=0, releases=0;
+            } retained;
+            auto services=env.services();
+            services.context=&retained;
+            services.retainTexture=[](void* c,MeshSurface handle) {
+                auto& r=*static_cast<RetainedEnv*>(c);
+                require(handle==&r.tokenA || handle==&r.tokenB,"Unexpected retained texture token");
+                ++r.retains;
+            };
+            services.releaseTexture=[](void* c,MeshSurface handle) {
+                auto& r=*static_cast<RetainedEnv*>(c);
+                require(handle==&r.tokenA || handle==&r.tokenB,"Unexpected released texture token");
+                ++r.releases;
+            };
+            Binding local(services);
+            {
+                Mesh source;
+                const auto slot=source.AddTexture(&retained.tokenA);
+                require(source.SetTexture(slot,&retained.tokenB),"Mesh::SetTexture failed to replace slot");
+                require(source.SetTexture(slot,&retained.tokenB),"Mesh::SetTexture self-assignment failed");
+                Mesh copy(source);
+            }
+            require(retained.retains==3 && retained.releases==4,"Mesh texture retain/release counts mismatched");
+        }
         std::cout<<"Original production Mesh: stock data, copies, edits, transforms, materials, cache and host resources passed\n";
         return 0;
     } catch (const std::exception& error) { std::cerr<<error.what()<<'\n';return 1; }

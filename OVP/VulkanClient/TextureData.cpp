@@ -25,6 +25,36 @@ std::uint32_t Read32(const std::vector<std::uint8_t>& bytes, unsigned offset)
     return result;
 }
 
+TextureData DecodeEncodedImage(const std::vector<std::uint8_t>& bytes, const std::filesystem::path& path, bool png)
+{
+    SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> source(
+        stream ? (png ? SDL_LoadPNG_IO(stream, true) : SDL_LoadBMP_IO(stream, true)) : nullptr,
+        SDL_DestroySurface);
+    if (!source) throw std::runtime_error("Cannot decode image " + path.string() + ": " + SDL_GetError());
+    if (source->w <= 0 || source->h <= 0 || source->w > 16384 || source->h > 16384)
+        throw std::runtime_error("Unsupported image dimensions: " + path.string());
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> rgba(
+        SDL_ConvertSurface(source.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    if (!rgba) throw std::runtime_error("Cannot convert image to RGBA32: " + path.string() + ": " + SDL_GetError());
+
+    TextureData texture;
+    texture.path = path;
+    texture.width = unsigned(rgba->w);
+    texture.height = unsigned(rgba->h);
+    texture.levels = 1;
+    texture.blockBytes = 0;
+    texture.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    texture.pixels.reserve(std::size_t(texture.width) * texture.height * 4);
+    const auto* pixels = static_cast<const std::uint8_t*>(rgba->pixels);
+    const std::size_t rowBytes = std::size_t(texture.width) * 4;
+    for (unsigned row = 0; row < texture.height; ++row) {
+        const auto* start = pixels + std::size_t(row) * std::size_t(rgba->pitch);
+        texture.pixels.insert(texture.pixels.end(), start, start + rowBytes);
+    }
+    return texture;
+}
+
 } // namespace
 
 unsigned MipCount(unsigned width, unsigned height)
@@ -52,6 +82,10 @@ TextureData ReadDds(const std::filesystem::path& path)
 
 TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesystem::path& path)
 {
+    if (bytes.size() >= 2 && bytes[0] == 'B' && bytes[1] == 'M')
+        return DecodeEncodedImage(bytes, path, false);
+    if (bytes.size() >= 8 && std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) == 0)
+        return DecodeEncodedImage(bytes, path, true);
     if (bytes.size() < 128 || std::memcmp(bytes.data(), "DDS ", 4) || Read32(bytes, 4) != 124)
         throw std::runtime_error("Invalid DDS header: " + path.string());
     TextureData texture;
@@ -65,27 +99,39 @@ TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesys
 
     const auto flags = Read32(bytes, 80);
     const std::string fourcc(reinterpret_cast<const char*>(bytes.data() + 84), 4);
-    const bool argb4444 = !(flags & 4) && Read32(bytes, 88) == 16 &&
-        Read32(bytes, 92) == 0xf00 && Read32(bytes, 96) == 0xf0 &&
-        Read32(bytes, 100) == 0xf && Read32(bytes, 104) == 0xf000;
+    const auto bpp = Read32(bytes, 88);
+    const auto rMask = Read32(bytes, 92);
+    const auto gMask = Read32(bytes, 96);
+    const auto bMask = Read32(bytes, 100);
+    const auto aMask = Read32(bytes, 104);
+    const bool argb4444 = !(flags & 4) && bpp == 16 &&
+        rMask == 0xf00 && gMask == 0xf0 && bMask == 0xf && aMask == 0xf000;
+    const bool bgr24 = !(flags & 4) && bpp == 24 && gMask == 0xff00 &&
+        ((rMask == 0xff0000 && bMask == 0xff) || (rMask == 0xff && bMask == 0xff0000));
+    const bool lum8 = !(flags & 4) && bpp == 8 && ((flags & 0x20000) || rMask == 0xff);
+    const bool alpha8 = !(flags & 4) && bpp == 8 && !lum8 && ((flags & 0x2) || aMask == 0xff);
     if ((flags & 4) && fourcc == "DXT1") {
         texture.format = SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM;
         texture.blockBytes = 8;
     } else if ((flags & 4) && (fourcc == "DXT3" || fourcc == "DXT5")) {
         texture.format = fourcc == "DXT3" ? SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM : SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM;
         texture.blockBytes = 16;
-    } else if (!(flags & 4) && Read32(bytes, 88) == 32 && Read32(bytes, 96) == 0xff00 &&
-               (Read32(bytes, 92) == 0xff || Read32(bytes, 92) == 0xff0000)) {
-        const bool rgba = Read32(bytes, 92) == 0xff;
+    } else if (!(flags & 4) && bpp == 32 && gMask == 0xff00 && (rMask == 0xff || rMask == 0xff0000)) {
+        const bool rgba = rMask == 0xff;
         texture.format = rgba ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
-    } else if (!argb4444) {
+    } else if (argb4444 || bgr24 || lum8 || alpha8) {
+        texture.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        texture.blockBytes = 0;
+    } else {
         throw std::runtime_error("Unsupported DDS pixel format: " + path.string());
     }
+    const unsigned srcBytesPerPixel = argb4444 ? 2u : bgr24 ? 3u : (lum8 || alpha8) ? 1u : 4u;
     auto width = texture.width;
     auto height = texture.height;
     auto end = std::size_t{128};
     for (unsigned level = 0; level < texture.levels; ++level) {
-        end += LevelSize(texture, width, height) / (argb4444 ? 2 : 1);
+        end += texture.blockBytes ? std::size_t(LevelSize(texture, width, height))
+                                  : std::size_t(width) * height * srcBytesPerPixel;
         width = std::max(1u, width / 2);
         height = std::max(1u, height / 2);
     }
@@ -98,10 +144,36 @@ TextureData DecodeDds(const std::vector<std::uint8_t>& bytes, const std::filesys
             texture.pixels.push_back(std::uint8_t((bytes[i] & 15) * 17));
             texture.pixels.push_back(std::uint8_t((bytes[i + 1] >> 4) * 17));
         }
+    } else if (bgr24) {
+        texture.pixels.reserve(((end - 128) / 3) * 4);
+        const bool swapRb = rMask == 0xff0000;
+        for (std::size_t i = 128; i + 2 < end; i += 3) {
+            texture.pixels.push_back(swapRb ? bytes[i + 2] : bytes[i]);
+            texture.pixels.push_back(bytes[i + 1]);
+            texture.pixels.push_back(swapRb ? bytes[i] : bytes[i + 2]);
+            texture.pixels.push_back(255);
+        }
+    } else if (lum8) {
+        texture.pixels.reserve((end - 128) * 4);
+        for (std::size_t i = 128; i < end; ++i) {
+            const auto v = bytes[i];
+            texture.pixels.push_back(v);
+            texture.pixels.push_back(v);
+            texture.pixels.push_back(v);
+            texture.pixels.push_back(255);
+        }
+    } else if (alpha8) {
+        texture.pixels.reserve((end - 128) * 4);
+        for (std::size_t i = 128; i < end; ++i) {
+            texture.pixels.push_back(255);
+            texture.pixels.push_back(255);
+            texture.pixels.push_back(255);
+            texture.pixels.push_back(bytes[i]);
+        }
     } else {
         texture.pixels.assign(bytes.begin() + 128, bytes.begin() + end);
     }
-    if (!texture.blockBytes && !Read32(bytes, 104))
+    if (!texture.blockBytes && srcBytesPerPixel == 4 && !aMask)
         for (std::size_t i = 3; i < texture.pixels.size(); i += 4) texture.pixels[i] = 255;
     return texture;
 }

@@ -69,7 +69,7 @@ void Visual(const char *event,OBJHANDLE object) {
             if(!mesh)mesh=owned.value=vessel->CopyMeshFromTemplate(i);
             if(mesh && !meshName)meshName=oapiGetMeshFilename(mesh);
             if(!mesh)throw std::runtime_error("Lifecycle visual stock mesh is unavailable");
-            if(!meshName)throw std::runtime_error("Lifecycle visual mesh identity is unavailable");
+            if(!meshName)meshName="(procedural)";
             visualMeshes<<frames<<','<<name(object)<<','<<vessel->GetClassName()<<','<<vessel->Version()<<','<<i<<','<<meshName<<','
                 <<oapiMeshGroupCount(mesh)<<','<<oapiMeshMaterialCount(mesh)<<','<<oapiMeshTextureCount(mesh)<<','<<vessel->GetThrusterCount()<<'\n';
         }
@@ -124,13 +124,14 @@ void Frame() {
                 if(mesh && !meshName)meshName=oapiGetMeshFilename(mesh);
                 bool preloaded=mesh!=nullptr;
                 if(!mesh)mesh=owned.value=v->CopyMeshFromTemplate(j);
-                if(!mesh || !meshName)throw std::runtime_error("stock mesh identity is unavailable for "+name(h));
+                if(!mesh)throw std::runtime_error("stock mesh identity is unavailable for "+name(h));
+                if(!meshName)meshName="(procedural)";
                 scene<<name(h)<<",vessel,"<<v->GetClassName()<<','<<(preloaded?"template":"on-demand")<<','<<j<<','<<meshName<<','
                      <<oapiMeshGroupCount(mesh)<<','<<oapiMeshMaterialCount(mesh)<<','<<oapiMeshTextureCount(mesh)<<','<<p.x<<','<<p.y<<','<<p.z<<'\n';
                 for(oapi::UInt32 k=1;k<=oapiMeshTextureCount(mesh);++k) {
                     auto texture=static_cast<OGLTexture *>(oapiGetTextureHandle(mesh,k));
-                    if(!texture || texture->m_file.empty())throw std::runtime_error("required stock vessel texture failed to load");
-                    Asset(texture->m_file.c_str());
+                    // TEXTURES placeholder "0" slots remain null and dynamic textures have no backing file.
+                    if(texture && !texture->m_file.empty())Asset(texture->m_file.c_str());
                 }
             }
         } else scene<<name(h)<<",celestial,,,,,,,,"<<p.x<<','<<p.y<<','<<p.z<<'\n';

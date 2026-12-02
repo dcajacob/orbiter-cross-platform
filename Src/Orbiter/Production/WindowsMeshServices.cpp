@@ -55,6 +55,9 @@ MeshServices WindowsMeshServices(Orbiter& application)
         auto* graphics=static_cast<Orbiter*>(context)->GetGraphicsClient();
         return graphics ? graphics->clbkLoadTexture(name,flags) : nullptr;
     };
+    services.retainTexture=[](void* context,MeshSurface surface) {
+        if (surface) if (auto* graphics=static_cast<Orbiter*>(context)->GetGraphicsClient()) graphics->clbkIncrSurfaceRef(surface);
+    };
     services.releaseTexture=[](void* context,MeshSurface surface) {
         if (auto* graphics=static_cast<Orbiter*>(context)->GetGraphicsClient()) graphics->clbkReleaseTexture(surface);
     };

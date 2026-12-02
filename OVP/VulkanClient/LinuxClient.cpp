@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
 #include <iostream>
 
 namespace orbiter::vulkan {
@@ -147,6 +149,31 @@ public:
 
     void Open() override
     {
+#ifdef ORBITER_DXVK_NATIVE
+        const char* wsi = SDL_getenv_unsafe("DXVK_WSI_DRIVER");
+        if (!wsi || std::strcmp(wsi, "SDL3") != 0)
+            Require(SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL3", 1) == 0, "Select DXVK SDL3 window system");
+        const char* configFile = SDL_getenv_unsafe("DXVK_CONFIG_FILE");
+        bool hasDepthOption = false;
+        {
+            std::ifstream optionsFile(configFile && *configFile ? configFile : "dxvk.conf");
+            for (std::string line; std::getline(optionsFile, line); ) {
+                const auto key = line.find_first_not_of(" \t");
+                constexpr char option[] = "d3d9.useD32forD24";
+                if (key != std::string::npos && line.compare(key, sizeof(option) - 1, option) == 0) {
+                    hasDepthOption = true;
+                    break;
+                }
+            }
+        }
+        if (!hasDepthOption) {
+            const char* previous = SDL_getenv_unsafe("DXVK_CONFIG");
+            if (!previous || !std::strstr(previous, "d3d9.useD32forD24")) {
+                const std::string options = std::string("d3d9.useD32forD24 = True;") + (previous ? previous : "");
+                SDL_setenv_unsafe("DXVK_CONFIG", options.c_str(), 1);
+            }
+        }
+#endif
         Require(SDL_InitSubSystem(SDL_INIT_VIDEO), "Initialize SDL video");
         initialized_ = true;
         joystick_.Open();

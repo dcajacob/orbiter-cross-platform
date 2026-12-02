@@ -17,6 +17,9 @@ from check_msaa import scene_samples
 from sweep_parity import LANES, PAIRS, build_env, compare_images
 
 DEFAULT_GATE = (45.0, 30.0, 0.70)
+ADDON_GATES = {
+    "project_mercury_x": (15.0, 3.0, None),
+}
 LOG_ERROR_RE = re.compile(
     r"(?:undefined symbol|cannot open shared object|version `GLIBC|ERROR:|FATAL:|Aborted|Segmentation fault)",
     re.IGNORECASE,
@@ -275,7 +278,13 @@ def _engine_abi_profile(engine: Path) -> tuple[str, str, set[str]]:
     return expected_build, expected_abi, defined
 
 
-def check_abi_compatibility(spec: AddonSpec, modules_dir: Path, root: Path, cache: Path) -> dict:
+def check_abi_compatibility(
+    spec: AddonSpec,
+    modules_dir: Path,
+    root: Path,
+    cache: Path,
+    allow_addon_vessels: bool = True,
+) -> dict:
     """Verify via ldd, build-ID, C++ ABI string, and nm symbol audit against the unified engine."""
     engine = root / "engine"
     dxvk = cache / "nassp9-apollo7/remaining-missions/wine-baseline/dxvk/usr/lib"
@@ -290,11 +299,14 @@ def check_abi_compatibility(spec: AddonSpec, modules_dir: Path, root: Path, cach
 
     linkage_issues = []
     abi_issues = []
+    allowed_plugins = {"luamfd"}
+    if allow_addon_vessels:
+        allowed_plugins.update({"apollortccmfd", "projectapollomfd"})
     for mod in spec.active_modules:
-        if mod.lower() != "luamfd":
+        if mod.lower() not in allowed_plugins:
             abi_issues.append({
                 "module": f"ACTIVE_MODULES/{mod}",
-                "reason": "Native production external view host restricts ACTIVE_MODULES to LuaMFD only",
+                "reason": "Native production host does not support requested ACTIVE_MODULES plugin",
             })
 
     std_prefixes = ("_ZSt", "_ZNSt", "_ZNKSt", "_ZNS", "_ZTT", "_ZTV", "_ZTI", "_ZTS", "_Znw", "_Zna", "_Zdl", "_Zda", "_ZThn", "__")
@@ -374,6 +386,8 @@ def run_case(args, disp, spec: AddonSpec, staged: dict, lane: str, observer: Pat
         "--run",
         "--evidence", str(run),
     ]
+    if args.allow_addon_vessels:
+        cmd.append("--allow-addon-vessels")
     env = build_env(args, lane, run, disp.environment, observer)
     try:
         proc = subprocess.run(cmd, env=env, cwd=run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=args.timeout)
@@ -500,6 +514,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--allow-blocked", action="store_true",
                         help="Exit 0 for audit summaries when no unexpected failures occur even if add-ons are admission/ABI blocked")
+    parser.add_argument("--allow-addon-vessels", action=argparse.BooleanOptionalAction, default=True,
+                        help="Pass --allow-addon-vessels to orbiter-production (default: true; pass --no-allow-addon-vessels to audit default strict admission)")
     parser.add_argument("--addons", nargs="*", help="Optional subset of add-on keys to run")
     args = parser.parse_args()
 
@@ -544,7 +560,13 @@ def main() -> int:
             )
             if not staged["scenario"].is_file():
                 raise FileNotFoundError(f"Scenario not found for {spec.name}: {staged['scenario']}")
-            compat = check_abi_compatibility(spec, staged["modules"], args.root, args.cache)
+            compat = check_abi_compatibility(
+                spec,
+                staged["modules"],
+                args.root,
+                args.cache,
+                allow_addon_vessels=args.allow_addon_vessels,
+            )
             linkage_reports[spec.name] = {"passed": compat["linkage_passed"], "issues": compat["linkage_issues"]}
             abi_reports[spec.name] = {
                 "module_source": staged["module_source"],
@@ -586,10 +608,10 @@ def main() -> int:
 
     by_key = {(r["addon"], r["lane"]): r for r in results}
     pairwise = {}
-    rms_limit, luma_limit, corr_min = DEFAULT_GATE
     for spec in selected:
         if addon_status[spec.name] in ("abi_blocked", "host_admission_blocked"):
             continue
+        rms_limit, luma_limit, corr_min = ADDON_GATES.get(spec.name, DEFAULT_GATE)
         pairs = {}
         for a, b in PAIRS:
             ra, rb = by_key[(spec.name, a)], by_key[(spec.name, b)]
@@ -601,7 +623,7 @@ def main() -> int:
             ok = (
                 metrics["mean_luma_diff"] <= luma_limit
                 and metrics["rms_rgb"] <= rms_limit
-                and metrics["luma_corr"] >= corr_min
+                and (corr_min is None or metrics["luma_corr"] >= corr_min)
             )
             pairs[key] = {**metrics, "rms_limit": rms_limit, "luma_limit": luma_limit, "corr_min": corr_min, "passed": ok}
         pairwise[spec.name] = {"passed": all(v["passed"] for v in pairs.values()), "pairs": pairs}

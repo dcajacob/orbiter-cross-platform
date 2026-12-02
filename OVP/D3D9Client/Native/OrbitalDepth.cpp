@@ -1,6 +1,7 @@
 // Licensed under the MIT License
 #include "OrbitalDepth.h"
 #include <SDL3/SDL.h>
+#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -17,6 +18,8 @@ IDirect3D9* CreateOrbitalD3D()
             return Direct3DCreate9(D3D_SDK_VERSION);
     }
     const char* previous = SDL_getenv_unsafe("DXVK_CONFIG");
+    if (previous && std::strstr(previous, "d3d9.useD32forD24") != nullptr)
+        return Direct3DCreate9(D3D_SDK_VERSION);
     const bool hadOptions = previous != nullptr;
     const std::string saved = previous ? previous : "";
     const std::string options = "d3d9.useD32forD24 = True;" + saved;

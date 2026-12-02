@@ -170,7 +170,7 @@ SURFHANDLE OrbiterScene::Load(const std::filesystem::path& path)
 
 SURFHANDLE OrbiterScene::Create(unsigned width, unsigned height)
 {
-    if (!width || !height || width > 4096 || height > 4096) return nullptr;
+    if (!width || !height || width > 16384 || height > 16384) return nullptr;
     TextureData data;
     data.width = width;
     data.height = height;
@@ -305,8 +305,8 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
     const auto* input = Lookup(source);
     if (!outputPtr || !input) return false;
     auto& output = *outputPtr;
-    if (x > output.width || y > output.height || sx > input->width || sy > input->height)
-        return false;
+    if (!width || !height || x >= output.width || y >= output.height || sx >= input->width || sy >= input->height)
+        return true;
     if (target) MakeTextureWritable(output);
     width = std::min({width, output.width - x, input->width - sx});
     height = std::min({height, output.height - y, input->height - sy});
@@ -348,7 +348,6 @@ bool OrbiterScene::Blit(SURFHANDLE target, unsigned x, unsigned y, SURFHANDLE so
 bool OrbiterScene::ScaleBlit(SURFHANDLE target, unsigned tx, unsigned ty, unsigned tw, unsigned th,
     SURFHANDLE source, unsigned sx, unsigned sy, unsigned sw, unsigned sh, std::uint32_t flags)
 {
-    if (!tw || !th || !sw || !sh) return false;
     TextureData* outputPtr = nullptr;
     if (target) {
         const auto dest = surfaces_.find(target);
@@ -360,8 +359,8 @@ bool OrbiterScene::ScaleBlit(SURFHANDLE target, unsigned tx, unsigned ty, unsign
     const auto* input = Lookup(source);
     if (!outputPtr || !input) return false;
     auto& output = *outputPtr;
-    if (tx >= output.width || ty >= output.height || sx >= input->width || sy >= input->height)
-        return false;
+    if (!tw || !th || !sw || !sh || tx >= output.width || ty >= output.height || sx >= input->width || sy >= input->height)
+        return true;
     if (target) MakeTextureWritable(output);
     const unsigned copyW = std::min(tw, output.width - tx);
     const unsigned copyH = std::min(th, output.height - ty);

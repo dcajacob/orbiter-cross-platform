@@ -96,7 +96,7 @@ OGLMesh::OGLMesh (MESHHANDLE hMesh, bool asTemplate)
 	Tex[0] = 0; // 'no texture'
 	for (i = 1; i < nTex; i++) {
 		Tex[i] = (OGLTexture *)oapiGetTextureHandle (hMesh, i);
-		// no deep copy here - texture templates shouldn't be modified by vessels
+		if (Tex[i]) Tex[i]->AddRef();
 	}
 	nMtrl = oapiMeshMaterialCount (hMesh);
 	Mtrl = nMtrl ? new OGLMaterial[nMtrl] : nullptr;
@@ -121,7 +121,7 @@ OGLMesh::OGLMesh (const OGLMesh &mesh)
 	Tex = nTex ? new OGLTexture *[nTex] : nullptr;
 	for (i = 0; i < nTex; i++) {
 		Tex[i] = mesh.Tex[i];
-		// no deep copy here - texture templates shouldn't be modified by vessels
+		if (Tex[i]) Tex[i]->AddRef();
 	}
 	nMtrl = mesh.nMtrl;
 	if (nMtrl) {
@@ -135,7 +135,11 @@ OGLMesh::OGLMesh (const OGLMesh &mesh)
 OGLMesh::~OGLMesh ()
 {
 	ClearGroups();
-	if (nTex) delete []Tex;
+	if (nTex) {
+		for (int i = 0; i < nTex; i++)
+			if (Tex[i]) Tex[i]->Release();
+		delete []Tex;
+	}
 	delete []Mtrl;
 }
 
@@ -545,7 +549,8 @@ void OGLMesh::ClearGroups ()
 bool OGLMesh::SetTexture (int texidx, SURFHANDLE tex)
 {
 	if (texidx < 0 || texidx >= nTex) return false;
-	// do we need to release the previous texture here?
+	if (tex) static_cast<OGLTexture *>(tex)->AddRef();
+	if (Tex[texidx]) Tex[texidx]->Release();
 	Tex[texidx] = (OGLTexture *)tex;
 	return true;
 }
